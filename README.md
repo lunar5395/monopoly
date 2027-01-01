@@ -29,6 +29,11 @@ the 6-character code. Tap a player, the bank or "Everyone" to pay or ask for mon
 
 - Money from the bank, including for passing GO, needs another player to confirm
   it. If one person runs the bank, they confirm, and someone else confirms theirs.
+- Tap the bank and **Buy a place** to pay the standard US price for any property,
+  railroad or utility. You can change the amount first, for example after an auction.
+- Tap **Chance** to take a card from the standard 16-card US deck. Another player
+  confirms, then the card is turned over and its money is one tap away. Cards don't
+  repeat until the deck runs out.
 - Every payment can be undone, from the message that pops up or from the history.
 - If a phone dies, open the game on another one and pick yourself from the list.
 - If you lose signal, keep playing. Payments send when you're back online.

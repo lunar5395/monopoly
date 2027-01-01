@@ -9,7 +9,7 @@
 //   sees neither the code nor the contents.
 
 import { connect } from '../vendor/mqtt.esm.js';
-import { RELAYS, KEEP_DAYS } from './config.js?v=4';
+import { RELAYS, KEEP_DAYS } from './config.js?v=5';
 
 const HELLO_EVERY = 25_000;
 const enc = new TextEncoder();
@@ -38,6 +38,7 @@ export class Sync {
     this.closed = false;
     this.online = false;
     this.replies = new Map();
+    this.told = new Map();
     this.lastHello = 0;
     this.hiddenAt = 0;
     this.onVisible = () => {
@@ -151,14 +152,26 @@ export class Sync {
 
   answerHello(msg) {
     if (msg.tab === this.tab || !msg.have || typeof msg.have !== 'object') return;
+    // A phone on another version of the app may never agree with us about a log.
+    // Answer each difference once in a while, or the two would chat nonstop.
+    const isNews = (d) => {
+      const mine = this.logs.digest(d);
+      if (msg.have[d] === mine) return false;
+      const key = `${msg.tab}|${d}`;
+      const gap = `${msg.have[d]}|${mine}`;
+      const last = this.told.get(key);
+      if (last?.gap === gap && Date.now() - last.at < 20_000) return false;
+      this.told.set(key, { gap, at: Date.now() });
+      return true;
+    };
+    const news = new Set([...this.logs.byDevice.keys(), ...Object.keys(msg.have)].filter(isNews));
     for (const d of this.logs.byDevice.keys()) {
-      if (msg.have[d] === this.logs.digest(d) || this.replies.has(d)) continue;
+      if (!news.has(d) || this.replies.has(d)) continue;
       // The owner answers at once. Others wait a moment in case it is asleep.
       const wait = d === this.device ? 0 : 400 + Math.random() * 1200;
       this.replies.set(d, setTimeout(() => { this.replies.delete(d); this.publishLog(d); }, wait));
     }
-    const missing = Object.keys(msg.have).some((d) => msg.have[d] !== this.logs.digest(d));
-    if (missing) this.hello();
+    if (Object.keys(msg.have).some((d) => news.has(d))) this.hello();
   }
 
   async hello() {

@@ -109,6 +109,21 @@ legend { padding: 0; margin-bottom: .3rem; }
 .hero .amount { position: relative; font-weight: 700; font-size: clamp(2.25rem, 17cqi, 5rem); line-height: 1; padding: .12em .3em .16em; border-radius: 99rem; background: var(--paper); transition: background-color .5s; }
 .hero .amount.long { font-size: clamp(1.75rem, 12cqi, 3.5rem); }
 .go { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; background: var(--go); color: var(--on-go); min-height: 3.6rem; }
+.spaces { display: flex; gap: .6rem; }
+.spaces .go { flex: 1; width: auto; min-width: 0; }
+.chance { display: flex; align-items: center; justify-content: center; gap: .5rem; background: var(--orange); color: var(--note-ink); min-height: 3.6rem; }
+.chance:only-child { flex: 1; }
+.chance b { font-size: 1.9rem; line-height: 1; font-weight: 800; }
+.chance-card { position: relative; background: #fdf8ec; color: var(--note-ink); border: .5rem solid var(--orange); border-radius: .6rem; padding: 1rem 1.1rem 1.1rem; display: grid; gap: .5rem; }
+.chance-card .deck { font-weight: 700; color: #8a4a06; }
+.chance-card h2 { font-size: 1.45rem; text-wrap: balance; }
+.chance-card .row { flex-wrap: wrap; margin-top: .4rem; }
+.chance-card .btn { background: var(--note-ink); color: #f6f2df; }
+.chance-card .btn.soft { background: none; color: var(--note-ink); box-shadow: inset 0 0 0 1.5px rgb(23 37 29 / .5); }
+.ask.waiting .btn.soft { background: none; color: inherit; box-shadow: inset 0 0 0 1.5px var(--line); }
+.stepper { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
+.stepper > span { flex: 1; } .stepper small { display: block; font-weight: 450; font-size: .95rem; color: var(--muted); }
+.stepper .btn { width: 3.25rem; padding: 0; font-size: 1.5rem; } .stepper output { width: 2.2rem; text-align: center; font-size: 1.4rem; }
 .go span { text-align: left; }
 .go svg { width: 3.4rem; height: 1.3rem; flex: none; }
 
@@ -186,6 +201,17 @@ dialog[open] { animation: rise .22s cubic-bezier(.2, .8, .3, 1); }
 .menu button { text-align: left; background: none; border: 0; border-top: 1.5px solid var(--line); padding: .8rem 0; min-height: 3.2rem; font-weight: 600; }
 .menu button small { display: block; font-weight: 450; color: var(--muted); font-size: .95rem; }
 @media (max-width: 23rem) { .notes button { font-size: .85rem; } }
+.places, .set { display: grid; gap: .4rem; }
+.places { gap: .8rem; }
+.set { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.set.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.set button { display: grid; grid-template-rows: auto 1fr auto; gap: .2rem; padding: 0 .25rem .4rem; min-height: 5rem; border: 1.5px solid #17251d; border-radius: 3px; background: #fbfdf9; color: #17251d; text-align: center; font-size: .9rem; font-weight: 550; line-height: 1.15; hyphens: auto; }
+.set button::before { content: ""; height: 1rem; margin: 0 -.25rem; background: var(--c); border-bottom: 1.5px solid #17251d; }
+.set button.plain { grid-template-rows: 1fr auto; min-height: 4rem; padding-top: .4rem; }
+.set button.plain::before { display: none; }
+.set button > span { align-self: center; } .set b { font-size: 1.05rem; }
+.set button:hover { background: #e6efe7; }
+@media (max-width: 23rem) { .spaces .go svg { display: none; } .set button { font-size: .8rem; } }
 /* fit the whole pad on short phones */
 @media (max-height: 43rem) {
   .sheet { gap: .6rem; padding-top: .8rem; }

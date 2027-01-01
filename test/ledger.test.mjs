@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Logs, replay, isEvent, BANK, POT } from '../js/ledger.js';
+import { CHANCE_IDS, pickCard } from '../js/chance.js';
+import { PLACES } from '../js/places.js';
 
 let n = 0;
 const ev = (k, by, rest) => ({ id: `e${++n}`, by, at: n, t: n, k, ...rest });
@@ -91,4 +93,62 @@ test('cents add up exactly', () => {
 
 test('every amount with two decimals is accepted', () => {
   for (let i = 1; i < 200_000; i += 7) assert.ok(isEvent(pay('a', 'b', Number((i / 100).toFixed(2)))));
+});
+
+const draw = (p) => ev('draw', p, { p, deck: 'chance' });
+const turn = (by, d, card) => ev('card', by, { ref: d.id, card });
+
+test('a draw waits for a card, and only the first confirmation counts', () => {
+  const base = [create(), join('a'), join('b')];
+  const d = draw('a');
+  assert.equal(replay([...base, d]).draws.length, 1);
+  const s = replay([...base, d, turn('b', d, 'loan'), turn('c', d, 'jail')]);
+  assert.equal(s.draws.length, 0);
+  assert.deepEqual(s.cards.map((c) => c.card), ['loan']);
+  assert.equal(s.pile.includes('loan'), false);
+  assert.equal(replay([...base, d, turn('b', d, 'loan'), ev('done', 'a', { ref: d.id })]).cards.length, 0);
+  assert.equal(replay([...base, d, ev('no', 'b', { ref: d.id }), turn('c', d, 'loan')]).cards.length, 0);
+});
+
+test('a full deck has no repeats, then reshuffles without the kept jail card', () => {
+  const events = [create(), join('a'), join('b')];
+  const seen = [];
+  for (let i = 0; i < 16; i++) {
+    const d = { ...draw('a'), id: crypto.randomUUID() };
+    const card = pickCard(replay([...events, d]).pile, d.id);
+    seen.push(card);
+    events.push(d, turn('b', d, card));
+    if (card !== 'jailfree') events.push(ev('done', 'a', { ref: d.id }));
+  }
+  assert.equal(new Set(seen).size, 16);
+  const s = replay(events);
+  assert.equal(s.pile.length, 15);
+  assert.equal(s.pile.includes('jailfree'), false);
+});
+
+test('picks are spread evenly over the deck', () => {
+  const hits = {};
+  for (let i = 0; i < 16_000; i++) { const c = pickCard(CHANCE_IDS, crypto.randomUUID().slice(0, 18)); hits[c] = (hits[c] ?? 0) + 1; }
+  for (const c of CHANCE_IDS) assert.ok(hits[c] > 800 && hits[c] < 1200, `${c} ${hits[c]}`);
+});
+
+test('a card pays once, and can be paid again after undo', () => {
+  const base = [create(), join('a'), join('b')];
+  const p = pay(BANK, 'a', 50, { req: 'd1:bank' });
+  const q = pay(BANK, 'a', 50, { req: 'd1:bank' });
+  assert.equal(balances(replay([...base, p, q])).a, 1550);
+  assert.equal(balances(replay([...base, p, ev('void', 'a', { ref: p.id }), q])).a, 1550);
+});
+
+test('events from a newer app are kept but not used', () => {
+  const logs = new Logs({ d: [create(), join('a')] });
+  assert.equal(logs.merge('d', [ev('teleport', 'a', { x: 1 })]), true);
+  assert.deepEqual(balances(replay(logs.events())), { a: 1500 });
+});
+
+test('the board has 28 places at the standard total price', () => {
+  const all = PLACES.flatMap((s) => s.places);
+  assert.equal(all.length, 28);
+  assert.equal(new Set(all.map(([name]) => name)).size, 28);
+  assert.equal(all.reduce((n, [, price]) => n + price, 0), 5690);
 });
