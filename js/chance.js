@@ -1,12 +1,13 @@
-// The 16 standard Chance cards (US board). `does` tells the app which buttons
+// The 16 standard Chance cards (US deck, with the
+// matching squares on the Swedish board). `does` tells the app which buttons
 // to show; amounts are the classic ones, and
 // games in millions divide them by 100.
 export const CHANCE = {
   go: { title: 'Advance to GO', does: 'collectGo' },
-  illinois: { title: 'Advance to Illinois Avenue', does: 'maybeGo' },
-  stcharles: { title: 'Advance to St. Charles Place', does: 'maybeGo' },
-  reading: { title: 'Take a trip to Reading Railroad', does: 'maybeGo' },
-  boardwalk: { title: 'Advance to Boardwalk' },
+  illinois: { title: 'Advance to Hamngatan', does: 'maybeGo' },
+  stcharles: { title: 'Advance to S:t Eriksgatan', does: 'maybeGo' },
+  reading: { title: 'Take a trip to Södra station', does: 'maybeGo' },
+  boardwalk: { title: 'Advance to Norrmalmstorg' },
   railroad1: { title: 'Advance to the nearest railroad', text: 'If nobody owns it, you may buy it. If someone does, pay them twice the usual rent.' },
   railroad2: { title: 'Advance to the nearest railroad', text: 'If nobody owns it, you may buy it. If someone does, pay them twice the usual rent.' },
   utility: { title: 'Advance to the nearest utility', text: 'If nobody owns it, you may buy it. If someone does, roll the dice and pay them 10 times the roll.' },

@@ -4,7 +4,7 @@
 // merges all logs and replays them in the same order, so all phones arrive at
 // the same balances without any one of them being in charge.
 
-import { CHANCE_IDS } from './chance.js?v=8';
+import { CHANCE_IDS } from './chance.js?v=9';
 
 export const BANK = 'bank';
 export const POT = 'pot';

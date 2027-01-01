@@ -1,9 +1,9 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=8';
-import { CHANCE, pickCard } from './chance.js?v=8';
-import { PLACES } from './places.js?v=8';
-import { Sync } from './net.js?v=8';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=9';
+import { CHANCE, pickCard } from './chance.js?v=9';
+import { PLACES } from './places.js?v=9';
+import { Sync } from './net.js?v=9';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -53,7 +53,7 @@ const money = (n) => format(n, game?.state.game?.cur ?? '$');
 // Editions that count in millions start with 15M, not 1500, and every price is
 // a hundredth of the classic one. The starting money tells us which it is.
 const scaleFor = (start, cur) => ((start > 0 ? start < 100 : cur === 'M') ? 0.01 : 1);
-/** A classic price (Boardwalk 400, GO 200...) in this game's money. */
+/** A classic price (Norrmalmstorg 400, GO 200...) in this game's money. */
 const price = (classic) => cents(classic * scaleFor(S().game.start, S().game.cur));
 const S = () => game.state;
 const me = () => S().players.get(game.me);
@@ -688,6 +688,9 @@ sheet.addEventListener('click', (ev) => {
 });
 const head = (title, icon = '') => `<header>${icon}<h2 id="sheet-title" tabindex="-1">${title}</h2><button type="button" class="btn soft small" data-close>Close</button></header>`;
 
+// Long street names may only break between their parts: Kungs-trädgårds-gatan.
+const softHyphens = (name) => name.replace(/(?<=\S)(gatan|vägen|torg|staden|verket|station|trädgårds|lång(?=g))/g, '\u00AD$1');
+
 /** What you can do with the row you tapped. */
 function payModes(id) {
   const mine = game.me;
@@ -717,7 +720,7 @@ function openPay(id) {
   openSheet(`${head(title, icon)}
   <form class="stack" novalidate autocomplete="off">
     <div class="tabs">${modes.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="${!i}">${m.label}</button>`).join('')}</div>
-    ${id === BANK ? `<div class="places" hidden>${PLACES.map((set, s) => `<div class="set${set.places.length % 3 ? ' two' : ''}">${set.places.map(([name, cost], i) => `<button type="button" data-place="${s}.${i}"${set.color ? ` style="--c:var(--${set.color})"` : ' class="plain"'}><span>${esc(name)}</span><b class="num">${money(price(cost))}</b></button>`).join('')}</div>`).join('')}</div>` : ''}
+    ${id === BANK ? `<div class="places" hidden>${PLACES.map((set, s) => `<div class="set${set.places.length % 3 ? ' two' : ''}">${set.places.map(([name, cost], i) => `<button type="button" data-place="${s}.${i}"${set.color ? ` style="--c:var(--${set.color})"` : ' class="plain"'}><span>${softHyphens(esc(name))}</span><b class="num">${money(price(cost))}</b></button>`).join('')}</div>`).join('')}</div>` : ''}
     <div class="pad stack"><div class="amount-box">
       <label class="amount-field${symbolLast() ? ' last' : ''}"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="none" placeholder="0" maxlength="13" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
       <button type="button" class="link clear" hidden>Clear</button>

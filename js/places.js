@@ -1,14 +1,14 @@
-// What it costs to buy each place from the bank (standard US board), by set.
+// What it costs to buy each place from the bank (classic Swedish board), by set.
 // These are the classic prices. Games in millions divide them by 100 (0.6M to 4M).
 export const PLACES = [
-  { color: 'brown', places: [['Mediterranean Avenue', 60], ['Baltic Avenue', 60]] },
-  { color: 'sky', places: [['Oriental Avenue', 100], ['Vermont Avenue', 100], ['Connecticut Avenue', 120]] },
-  { color: 'pink', places: [['St. Charles Place', 140], ['States Avenue', 140], ['Virginia Avenue', 160]] },
-  { color: 'orange', places: [['St. James Place', 180], ['Tennessee Avenue', 180], ['New York Avenue', 200]] },
-  { color: 'red', places: [['Kentucky Avenue', 220], ['Indiana Avenue', 220], ['Illinois Avenue', 240]] },
-  { color: 'yellow', places: [['Atlantic Avenue', 260], ['Ventnor Avenue', 260], ['Marvin Gardens', 280]] },
-  { color: 'green', places: [['Pacific Avenue', 300], ['North Carolina Avenue', 300], ['Pennsylvania Avenue', 320]] },
-  { color: 'navy', places: [['Park Place', 350], ['Boardwalk', 400]] },
-  { places: [['Reading Railroad', 200], ['Pennsylvania Railroad', 200], ['B. & O. Railroad', 200], ['Short Line', 200]] },
-  { places: [['Electric Company', 150], ['Water Works', 150]] },
+  { color: 'brown', places: [['Västerlånggatan', 60], ['Hornsgatan', 60]] },
+  { color: 'sky', places: [['Folkungagatan', 100], ['Götgatan', 100], ['Ringvägen', 120]] },
+  { color: 'pink', places: [['S:t Eriksgatan', 140], ['Odengatan', 140], ['Valhallavägen', 160]] },
+  { color: 'orange', places: [['Sturegatan', 180], ['Karlavägen', 180], ['Narvavägen', 200]] },
+  { color: 'red', places: [['Strandvägen', 220], ['Kungsträdgårdsgatan', 220], ['Hamngatan', 240]] },
+  { color: 'yellow', places: [['Vasagatan', 260], ['Kungsgatan', 260], ['Stureplan', 280]] },
+  { color: 'green', places: [['Gustav Adolfs torg', 300], ['Drottninggatan', 300], ['Diplomatstaden', 320]] },
+  { color: 'navy', places: [['Centrum', 350], ['Norrmalmstorg', 400]] },
+  { places: [['Södra station', 200], ['Östra station', 200], ['Centralstation', 200], ['Norra station', 200]] },
+  { places: [['Elverket', 150], ['Vattenledningsverket', 150]] },
 ];
