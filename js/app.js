@@ -1,7 +1,7 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=2';
-import { Sync } from './net.js?v=2';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=3';
+import { Sync } from './net.js?v=3';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -40,7 +40,13 @@ store.set('tb:device', device);
 
 let game = null; // { code, logs, sync, state, me, online, seen, screen, draft, showAll }
 
-const money = (n) => `${n < 0 ? '−' : ''}${game?.state.game?.cur ?? '$'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: cents(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+// "M" is written after the number (1,500M), other currencies before it ($1,500).
+const symbolLast = () => game?.state.game?.cur === 'M';
+function money(n) {
+  const digits = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: cents(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  const cur = game?.state.game?.cur ?? '$';
+  return `${n < 0 ? '−' : ''}${symbolLast() ? digits + cur : cur + digits}`;
+}
 const S = () => game.state;
 const me = () => S().players.get(game.me);
 const isBanker = () => S().game.bank === 'open' || S().game.by === game.me;
@@ -551,7 +557,7 @@ function openPay(id) {
   <form class="stack" novalidate autocomplete="off">
     <div class="tabs">${modes.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="${!i}">${m.label}</button>`).join('')}</div>
     <div class="amount-box">
-      <label class="amount-field"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="none" placeholder="0" maxlength="13" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
+      <label class="amount-field${symbolLast() ? ' last' : ''}"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="none" placeholder="0" maxlength="13" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
       <button type="button" class="link clear" hidden>Clear</button>
       <p class="left muted" id="left" aria-live="polite"></p>
     </div>
