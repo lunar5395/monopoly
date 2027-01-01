@@ -54,7 +54,7 @@ test('bankruptcy can be undone', () => {
 });
 
 test('bad events from the network are dropped', () => {
-  for (const bad of [null, 5, {}, pay('a', 'b', -5), pay('a', 'b', 1.5), pay('a', 'b', NaN), pay('a', 'a', 5), pay('a', 'b', '5'),
+  for (const bad of [null, 5, {}, pay('a', 'b', -5), pay('a', 'b', 1.555), pay('a', 'b', Infinity), pay('a', 'b', NaN), pay('a', 'a', 5), pay('a', 'b', '5'),
     ev('constructor', 'a', {}), ev('join', 'a', { p: 'a', name: 'x'.repeat(21), color: 'red' }),
     ev('join', 'a', { p: 'a', name: 'x', color: 'red;}' }), ev('join', 'a', { p: 'bank', name: 'x', color: 'red' })]) {
     assert.equal(isEvent(bad), false);
@@ -79,4 +79,16 @@ test('logs merge as a union and matching logs have matching fingerprints', () =>
 test('two players who picked the same color end up with different ones', () => {
   const s = replay([create(), join('a'), join('b')]);
   assert.notEqual(s.players.get('a').color, s.players.get('b').color);
+});
+
+test('cents add up exactly', () => {
+  const tenths = Array.from({ length: 30 }, () => pay('a', 'b', 0.1));
+  assert.ok(tenths.every(isEvent));
+  const s = replay([create(), join('a'), join('b'), ...tenths, pay('b', POT, 0.2), pay('a', POT, 12.55)]);
+  assert.deepEqual(balances(s), { a: 1484.45, b: 1502.8 });
+  assert.equal(s.pot, 12.75);
+});
+
+test('every amount with two decimals is accepted', () => {
+  for (let i = 1; i < 200_000; i += 7) assert.ok(isEvent(pay('a', 'b', Number((i / 100).toFixed(2)))));
 });

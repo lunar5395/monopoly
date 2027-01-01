@@ -165,16 +165,33 @@ dialog[open] { animation: rise .22s cubic-bezier(.2, .8, .3, 1); }
 .amount-field input:focus { outline: none; border-color: var(--ink); }
 .amount-field input::placeholder { color: var(--muted); opacity: .55; }
 .left { text-align: center; min-height: 1.5rem; }
-.notes { display: grid; grid-template-columns: repeat(4, 1fr); gap: .55rem; }
-.notes button { border: 0; height: 3.4rem; padding: 0; font-weight: 700; font-size: 1.15rem; }
+.amount-box { position: relative; }
+.amount-box .clear { position: absolute; right: 0; top: .4rem; }
+[hidden] { display: none !important; }
+.notes { display: grid; grid-template-columns: repeat(7, 1fr); gap: .35rem; }
+.notes button { border: 0; height: 2.75rem; padding: 0; font-weight: 700; font-size: 1.05rem; }
+.notes .note::after { inset: 3px; outline: 0; }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+.keys button { border: 0; border-radius: .5rem; min-height: 3.1rem; padding: 0; background: var(--ground); font-size: 1.5rem; font-weight: 600; line-height: 1; display: grid; place-items: center; user-select: none; }
+.keys button:hover { background: var(--sunken); }
+.keys button:active { background: var(--line); }
+.keys svg { width: 1.75rem; }
+[data-why] { white-space: nowrap; }
 .notes button:active { transform: scale(.95); }
-.notes .clear { background: none; box-shadow: inset 0 0 0 1.5px var(--line); border-radius: 3px; font-weight: 600; font-size: 1rem; }
 .qr { background: #fff; padding: .9rem; border-radius: .6rem; width: min(15rem, 70vw); margin: 0 auto; }
 .qr svg { display: block; width: 100%; height: auto; }
 .bigcode { text-align: center; font-size: 2.4rem; font-weight: 700; letter-spacing: .16em; margin-right: -.16em; line-height: 1.1; }
 .menu { display: grid; }
 .menu button { text-align: left; background: none; border: 0; border-top: 1.5px solid var(--line); padding: .8rem 0; min-height: 3.2rem; font-weight: 600; }
 .menu button small { display: block; font-weight: 450; color: var(--muted); font-size: .95rem; }
+@media (max-width: 23rem) { .notes button { font-size: .85rem; } }
+/* fit the whole pad on short phones */
+@media (max-height: 43rem) {
+  .sheet { gap: .6rem; padding-top: .8rem; }
+  .sheet .stack { gap: .6rem; }
+  .amount-field { font-size: 2.5rem; }
+  .keys button { min-height: 2.75rem; }
+}
 @media (min-width: 40rem) {
   dialog { width: 27rem; margin: auto; border-radius: 1rem; }
   .sheet { padding: 1.4rem; }

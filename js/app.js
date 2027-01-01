@@ -1,5 +1,7 @@
-import { Logs, replay, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js';
-import { Sync } from './net.js';
+// Raise the ?v= here and in index.html with each release, so that a phone never
+// mixes cached old files with new ones.
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=2';
+import { Sync } from './net.js?v=2';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -38,7 +40,7 @@ store.set('tb:device', device);
 
 let game = null; // { code, logs, sync, state, me, online, seen, screen, draft, showAll }
 
-const money = (n) => `${n < 0 ? '−' : ''}${game?.state.game?.cur ?? '$'}${Math.abs(n).toLocaleString('en-US')}`;
+const money = (n) => `${n < 0 ? '−' : ''}${game?.state.game?.cur ?? '$'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: cents(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const S = () => game.state;
 const me = () => S().players.get(game.me);
 const isBanker = () => S().game.bank === 'open' || S().game.by === game.me;
@@ -229,8 +231,8 @@ function renderNew() {
     ${nameField(store.get('tb:name') ?? '')}
     ${swatches('red')}
     <div class="pair">
-      <label class="field"><span>Starting money</span><input name="start" inputmode="numeric" value="1500"></label>
-      <label class="field"><span>For passing GO</span><input name="go" inputmode="numeric" value="200"></label>
+      <label class="field"><span>Starting money</span><input name="start" inputmode="decimal" value="1500"></label>
+      <label class="field"><span>For passing GO</span><input name="go" inputmode="decimal" value="200"></label>
     </div>
     <label class="field"><span>Currency</span><select name="cur"><option>$</option><option>€</option><option>£</option><option>¥</option><option>₩</option><option value="M">M</option></select></label>
     <fieldset><legend>Who handles the bank?</legend>
@@ -251,8 +253,8 @@ function renderNew() {
     const start = parseAmount(form.elements.start.value);
     const go = parseAmount(form.elements.go.value);
     if (!name) return fail('Enter your name so the others know who they’re paying.', form.elements.name);
-    if (start === null) return fail('Starting money must be a whole number.', form.elements.start);
-    if (go === null) return fail('The amount for passing GO must be a whole number.', form.elements.go);
+    if (start === null) return fail('Enter starting money like 1500 or 15.50.', form.elements.start);
+    if (go === null) return fail('Enter the amount for passing GO like 200 or 2.50.', form.elements.go);
     store.set('tb:name', name);
     const id = newId();
     const now = Date.now();
@@ -268,8 +270,10 @@ function renderNew() {
 }
 
 function parseAmount(text) {
-  const t = text.replace(/[\s,]/g, '');
-  if (!/^\d+$/.test(t)) return null;
+  let t = text.replace(/\s/g, '');
+  // "1,500" is fifteen hundred, but "2,50" is two and a half.
+  t = /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+  if (!/^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t)) return null;
   const n = Number(t);
   return n <= MAX_AMOUNT ? n : null;
 }
@@ -374,7 +378,8 @@ function countTo(el, key, value) {
   const step = (now) => {
     if (!el.isConnected) return;
     const k = Math.min(1, (now - start) / 600);
-    el.textContent = money(Math.round(from + (value - from) * (1 - (1 - k) ** 3)));
+    const current = from + (value - from) * (1 - (1 - k) ** 3);
+    el.textContent = money(k < 1 ? Math.round(current) : value);
     if (k < 1) requestAnimationFrame(step);
   };
   el.textContent = money(from);
@@ -545,28 +550,32 @@ function openPay(id) {
   openSheet(`${head(title, icon)}
   <form class="stack" novalidate autocomplete="off">
     <div class="tabs">${modes.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="${!i}">${m.label}</button>`).join('')}</div>
-    <div>
-      <label class="amount-field"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="numeric" placeholder="0" maxlength="10" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
+    <div class="amount-box">
+      <label class="amount-field"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="none" placeholder="0" maxlength="13" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
+      <button type="button" class="link clear" hidden>Clear</button>
       <p class="left muted" id="left" aria-live="polite"></p>
     </div>
-    <div class="notes" role="group" aria-label="Add notes">${NOTES.map((n) => `<button type="button" class="note" data-add="${n}" aria-label="Add ${n}" style="--paper:var(--n${n})">${n}</button>`).join('')}<button type="button" class="clear">Clear</button></div>
-    <label class="field"><span>What for? <span class="muted" style="font-weight:450">(optional)</span></span><input name="note" maxlength="40" placeholder="rent, a house, tax…"></label>
-    <button class="btn wide" data-submit></button>
+    <div class="notes" role="group" aria-label="Add notes">${NOTES.map((n) => `<button type="button" class="note" data-add="${n}" aria-label="Add ${n}" style="--paper:var(--n${n})">${n}</button>`).join('')}</div>
+    <div class="keys" role="group" aria-label="Number pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((c) => `<button type="button" data-press="${c}"${c === 'back' ? ' aria-label="Delete last digit"' : c === '.' ? ' aria-label="Decimal point"' : ''}>${c === 'back' ? '<svg viewBox="0 0 28 20" aria-hidden="true"><path d="M9 2h16v16H9L2 10zM13 7l6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>' : c}</button>`).join('')}</div>
+    <label class="field" id="why" hidden><span>What for? <span class="muted" style="font-weight:450">(optional)</span></span><input name="note" maxlength="40" placeholder="rent, a house, tax…"></label>
+    <div class="row"><button type="button" class="btn soft" data-why>Add note</button><button class="btn wide" data-submit></button></div>
   </form>`);
 
   const form = $('form', sheet);
   const input = form.amount;
   const left = $('#left', sheet);
   const submit = $('[data-submit]', sheet);
+  const clear = $('.clear', sheet);
+  let filled = false; // the amount was filled in for you, so typing replaces it
   const targets = () => active().filter((x) => x.id !== game.me).map((x) => x.id);
 
   const check = () => {
     const raw = input.value.trim();
     const amt = raw === '' ? 0 : parseAmount(raw);
     const people = everyone ? targets().length : 1;
-    const total = (amt ?? 0) * people;
+    const total = cents((amt ?? 0) * people);
     let problem = '';
-    if (amt === null) problem = 'Enter a whole number.';
+    if (amt === null) problem = 'Enter an amount like 50 or 12.50.';
     else if (mode.from === game.me && total > me().balance) problem = `You’re ${money(total - me().balance)} short.`;
     else if (mode.from === POT && amt > S().pot) problem = `There’s only ${money(S().pot)} in the pot.`;
     return { amt: amt ?? 0, total, people, problem };
@@ -580,21 +589,41 @@ function openPay(id) {
           : mode.to === game.me ? `You’ll have ${money(me().balance + amt)}.`
             : `${nameOf(mode.to, { caps: true })} will have ${money((S().players.get(mode.to)?.balance ?? 0) + amt)}.`);
     const verb = mode.k === 'ask' ? 'Ask for' : mode.to === game.me ? 'Collect' : 'Pay';
+    clear.hidden = !input.value;
     submit.textContent = `${verb} ${money(amt)}${everyone ? ' each' : ''}`;
   };
 
   for (const b of sheet.querySelectorAll('[data-mode]')) b.onclick = () => {
     mode = modes[b.dataset.mode];
     for (const o of sheet.querySelectorAll('[data-mode]')) o.setAttribute('aria-pressed', o === b);
-    if (mode.fill) input.value = mode.fill;
+    if (mode.fill) { input.value = mode.fill; filled = true; }
     update();
   };
   for (const b of sheet.querySelectorAll('[data-add]')) b.onclick = () => {
-    input.value = Math.min(MAX_AMOUNT, (parseAmount(input.value) ?? 0) + Number(b.dataset.add));
+    const base = filled ? 0 : parseAmount(input.value) ?? 0;
+    filled = false;
+    input.value = Math.min(MAX_AMOUNT, cents(base + Number(b.dataset.add)));
     update();
   };
-  $('.clear', sheet).onclick = () => { input.value = ''; update(); };
-  input.oninput = update;
+  for (const b of sheet.querySelectorAll('[data-press]')) b.onclick = () => {
+    const key = b.dataset.press;
+    const was = filled && key !== 'back' ? '' : input.value;
+    filled = false;
+    if (key === 'back') input.value = was.slice(0, -1);
+    else if (key === '.') input.value = /[.,]/.test(was) ? was : `${was || '0'}.`;
+    else {
+      const next = was === '0' ? key : was + key;
+      if (parseAmount(next) !== null) input.value = next;
+    }
+    update();
+  };
+  clear.onclick = () => { input.value = ''; filled = false; update(); };
+  $('[data-why]', sheet).onclick = (ev) => {
+    ev.currentTarget.hidden = true;
+    $('#why', sheet).hidden = false;
+    form.note.focus();
+  };
+  input.oninput = () => { filled = false; update(); };
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const { amt, problem, people } = check();
@@ -616,7 +645,7 @@ function openPay(id) {
   };
   refreshSheet = update;
   update();
-  // On phones the keyboard would cover the notes, so only focus with a mouse.
+  // With a mouse there's likely a keyboard too, so let people just type.
   if (matchMedia('(pointer: fine)').matches) input.focus();
 }
 

@@ -11,7 +11,9 @@ export const MAX_AMOUNT = 10_000_000;
 
 const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
 const optStr = (v, max) => v === undefined || (typeof v === 'string' && v.length <= max);
-const amount = (v, min = 1) => Number.isInteger(v) && v >= min && v <= MAX_AMOUNT;
+/** Round to whole cents, so sums like 0.1 + 0.2 come out exact. */
+export const cents = (v) => Math.round(v * 100) / 100;
+const amount = (v, min = 0.01) => Number.isFinite(v) && v >= min && v <= MAX_AMOUNT && cents(v) === v;
 
 const CHECKS = {
   create: (e) => amount(e.start, 0) && amount(e.go, 0) && typeof e.pot === 'boolean'
@@ -54,8 +56,8 @@ export function replay(events) {
 
   const known = (id) => id === BANK || id === POT || players.has(id);
   const move = (id, by) => {
-    if (id === POT) state.pot += by;
-    else if (id !== BANK) players.get(id).balance += by;
+    if (id === POT) state.pot = cents(state.pot + by);
+    else if (id !== BANK) players.get(id).balance = cents(players.get(id).balance + by);
   };
   const asks = new Map();
   const answered = new Set();
