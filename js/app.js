@@ -1,9 +1,9 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=6';
-import { CHANCE, pickCard } from './chance.js?v=6';
-import { PLACES } from './places.js?v=6';
-import { Sync } from './net.js?v=6';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=7';
+import { CHANCE, pickCard } from './chance.js?v=7';
+import { PLACES } from './places.js?v=7';
+import { Sync } from './net.js?v=7';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -540,7 +540,7 @@ function cardHtml(d) {
   let buttons = act('Done', 'done');
   const others = active().length - 1;
   if (c.does === 'collectGo' && go) { text = `Collect ${money(go)}.`; buttons = act(`Collect ${money(go)}`, 'go'); }
-  if (c.does === 'maybeGo' && go) { text = `If you pass GO, collect ${money(go)}.`; buttons = act(`Passed GO, collect ${money(go)}`, 'go') + act('Didn’t pass GO', 'done', true); }
+  if (c.does === 'maybeGo' && go) text = `If you pass GO, collect ${money(go)}.`; // with the usual GO button
   if (c.does === 'collect') { text = `Collect ${money(amt)}.`; buttons = act(`Collect ${money(amt)}`, 'collect'); }
   if (c.does === 'pay') { text = `Pay ${money(amt)}.`; buttons = act(`Pay ${money(amt)}`, 'pay'); }
   if (c.does === 'payEach' && others) { text = `Pay each player ${money(amt)}.`; buttons = act(`Pay ${money(cents(amt * others))} in total`, 'payEach'); }
