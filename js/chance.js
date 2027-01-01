@@ -1,5 +1,6 @@
 // The 16 standard Chance cards (US board). `does` tells the app which buttons
-// to show; amounts are in whatever currency the game uses.
+// to show; amounts are the classic ones, and
+// games in millions divide them by 100.
 export const CHANCE = {
   go: { title: 'Advance to GO', does: 'collectGo' },
   illinois: { title: 'Advance to Illinois Avenue', does: 'maybeGo' },

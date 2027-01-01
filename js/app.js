@@ -1,9 +1,9 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=5';
-import { CHANCE, pickCard } from './chance.js?v=5';
-import { PLACES } from './places.js?v=5';
-import { Sync } from './net.js?v=5';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=6';
+import { CHANCE, pickCard } from './chance.js?v=6';
+import { PLACES } from './places.js?v=6';
+import { Sync } from './net.js?v=6';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -42,17 +42,24 @@ store.set('tb:device', device);
 
 let game = null; // { code, logs, sync, state, me, online, seen, screen, draft, showAll }
 
-// "M" is written after the number (1,500M), other currencies before it ($1,500).
-const symbolLast = () => game?.state.game?.cur === 'M';
-function money(n) {
-  const digits = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: cents(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
-  const cur = game?.state.game?.cur ?? '$';
-  return `${n < 0 ? '−' : ''}${symbolLast() ? digits + cur : cur + digits}`;
+// "M" is written after the number (0.6M), other currencies before it ($1,500).
+function format(n, cur) {
+  const digits = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: cur !== 'M' && cents(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  return `${n < 0 ? '−' : ''}${cur === 'M' ? digits + cur : cur + digits}`;
 }
+const symbolLast = () => game?.state.game?.cur === 'M';
+const money = (n) => format(n, game?.state.game?.cur ?? '$');
+
+// Editions that count in millions start with 15M, not 1500, and every price is
+// a hundredth of the classic one. The starting money tells us which it is.
+const scaleFor = (start, cur) => ((start > 0 ? start < 100 : cur === 'M') ? 0.01 : 1);
+/** A classic price (Boardwalk 400, GO 200...) in this game's money. */
+const price = (classic) => cents(classic * scaleFor(S().game.start, S().game.cur));
 const S = () => game.state;
 const me = () => S().players.get(game.me);
-const isBanker = () => S().game.bank === 'open' || S().game.by === game.me;
-const hasBanker = () => S().game.bank === 'banker';
+/** The owner is whoever created the game. They confirm for everyone. */
+const isOwner = () => S().game.by === game.me;
+const ownerName = () => S().players.get(S().game.by)?.name ?? 'The owner';
 const active = () => [...S().players.values()].filter((p) => !p.out);
 function nameOf(id, { caps = false } = {}) {
   if (id === game.me) return caps ? 'You' : 'you';
@@ -250,21 +257,34 @@ function renderNew() {
     ${nameField(store.get('tb:name') ?? '')}
     ${swatches('red')}
     <div class="pair">
-      <label class="field"><span>Starting money</span><input name="start" inputmode="decimal" value="1500"></label>
-      <label class="field"><span>For passing GO</span><input name="go" inputmode="decimal" value="200"></label>
+      <label class="field"><span>Starting money</span><input name="start" inputmode="decimal" value="15"></label>
+      <label class="field"><span>For passing GO</span><input name="go" inputmode="decimal" value="2"></label>
     </div>
-    <label class="field"><span>Currency</span><select name="cur"><option>$</option><option>€</option><option>£</option><option>¥</option><option>₩</option><option value="M">M</option></select></label>
-    <fieldset><legend>Who handles the bank?</legend>
-      <label class="option"><input type="radio" name="bank" value="open" checked><span>Everyone<small>Any other player can confirm a payout from the bank.</small></span></label>
-      <label class="option"><input type="radio" name="bank" value="banker"><span>Just me<small>I confirm the others’ payouts. Another player confirms mine.</small></span></label>
-    </fieldset>
+    <p class="muted" id="prices" aria-live="polite"></p>
+    <label class="field"><span>Currency</span><select name="cur"><option value="M">M (millions)</option><option>$</option><option>€</option><option>£</option><option>¥</option><option>₩</option></select></label>
     <label class="option"><input type="checkbox" name="pot"><span>Free Parking jackpot<small>House rule: fines go in a pot, and whoever lands on Free Parking takes it.</small></span></label>
+    <p>You’ll confirm money from the bank and Chance cards for the other players.</p>
     <p class="error" role="alert"></p>
     <button class="btn wide">Create game</button>
     <button type="button" class="link" data-back>Back</button>
   </form>`;
   const form = $('#new');
   $('[data-back]').onclick = goHome;
+  const { start: startField, go: goField, cur: curField } = form.elements;
+  const showPrices = () => {
+    const start = parseAmount(startField.value);
+    const scale = scaleFor(start, curField.value);
+    $('#prices').textContent = start === null ? '' : `Places cost ${format(cents(60 * scale), curField.value)} to ${format(400 * scale, curField.value)}.`;
+  };
+  curField.onchange = () => {
+    // Switch to the usual amounts, unless you've typed your own.
+    const usual = curField.value === 'M' ? ['15', '2'] : ['1500', '200'];
+    if (['15', '1500'].includes(startField.value)) startField.value = usual[0];
+    if (['2', '200'].includes(goField.value)) goField.value = usual[1];
+    showPrices();
+  };
+  startField.oninput = showPrices;
+  showPrices();
   form.onsubmit = (ev) => {
     ev.preventDefault();
     const fail = (msg, field) => { $('.error', form).textContent = msg; field.focus(); };
@@ -279,7 +299,7 @@ function renderNew() {
     const now = Date.now();
     const base = { by: id, at: now };
     openGame(newCode(), { me: id, events: [
-      { ...base, id: newId(), t: now, k: 'create', start, go, pot: form.pot.checked, bank: form.bank.value, cur: form.cur.value },
+      { ...base, id: newId(), t: now, k: 'create', start, go, pot: form.pot.checked, bank: 'banker', cur: form.cur.value },
       { ...base, id: newId(), t: now + 1, k: 'join', p: id, name, color: form.color.value },
     ] });
     openInvite();
@@ -290,8 +310,8 @@ function renderNew() {
 
 function parseAmount(text) {
   let t = text.replace(/\s/g, '');
-  // "1,500" is fifteen hundred, but "2,50" is two and a half.
-  t = /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
+  // "1,500" is fifteen hundred, but "0,6" and "2,50" have a decimal comma.
+  t = /^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.');
   if (!/^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t)) return null;
   const n = Number(t);
   return n <= MAX_AMOUNT ? n : null;
@@ -362,7 +382,7 @@ function become(id) {
 
 const deed = (p) => `<span class="deed" style="--c:var(--${p.color})" aria-hidden="true">${esc([...p.name][0].toUpperCase())}</span>`;
 const plainDeed = (ch) => `<span class="deed plain" aria-hidden="true">${ch}</span>`;
-const paperFor = (n) => NOTES.findLast((v) => n >= v) ?? 1;
+const paperFor = (n) => NOTES.findLast((v) => n >= price(v)) ?? 1;
 
 // Engraved rosette, like the background of a banknote.
 const ROSETTE = (() => {
@@ -398,7 +418,7 @@ function countTo(el, key, value) {
     if (!el.isConnected) return;
     const k = Math.min(1, (now - start) / 600);
     const current = from + (value - from) * (1 - (1 - k) ** 3);
-    el.textContent = money(k < 1 ? Math.round(current) : value);
+    el.textContent = money(k < 1 ? (price(1) < 1 ? cents(current) : Math.round(current)) : value);
     if (k < 1) requestAnimationFrame(step);
   };
   el.textContent = money(from);
@@ -412,15 +432,9 @@ function render() {
   renderTable();
 }
 
-// Nobody can confirm their own money from the bank. With a banker, the banker
-// confirms, and any other player confirms for the banker.
-const needsBanker = (a) => hasBanker() && a.to !== S().game.by;
-function canAnswer(a) {
-  if (a.from === game.me) return true;
-  if (a.from !== BANK || a.to === game.me) return false;
-  return needsBanker(a) ? isBanker() : !me().out;
-}
-const confirmer = (a, caps = false) => (needsBanker(a) ? nameOf(S().game.by) : `${caps ? 'A' : 'a'}nother player`);
+// Only the owner confirms money from the bank and Chance cards. The owner's own
+// go straight through.
+const canAnswer = (a) => a.from === game.me || (a.from === BANK && isOwner());
 
 function renderTable() {
   const my = me();
@@ -428,10 +442,12 @@ function renderTable() {
   const inbox = S().asks.filter(canAnswer);
   const waiting = S().asks.filter((a) => a.to === game.me && !canAnswer(a));
   const drawInbox = S().draws.filter(canConfirmDraw);
-  const drawWaiting = S().draws.filter((d) => d.p === game.me);
+  const drawWaiting = S().draws.filter((d) => d.p === game.me && !isOwner());
   const myCards = S().cards.filter((d) => d.p === game.me);
+  const theirCards = S().cards.filter((d) => d.p !== game.me && d.card !== 'jailfree');
+  const jailFree = S().cards.find((d) => d.card === 'jailfree')?.p;
   const others = [...S().players.values()].filter((p) => p.id !== game.me).sort((a, b) => a.out - b.out);
-  const bankRow = hasBanker() ? (isBanker() ? 'You’re the banker' : `Run by ${esc(nameOf(g.by))}`) : 'Buy a place, pay in or collect';
+  const bankRow = isOwner() ? 'You confirm payouts' : `${esc(ownerName())} confirms payouts`;
   const focusKey = document.activeElement?.closest?.('#view [data-key]')?.dataset.key;
   const text = money(my.balance);
 
@@ -450,24 +466,24 @@ function renderTable() {
       ${my.out ? '<p>You’re out of the game. You can still follow along here.</p>' : `
       <div class="spaces">${g.go ? `<button class="btn go" data-key="go" data-act="go"><span>Passed GO, collect ${money(g.go)}</span>
         <svg viewBox="0 0 68 26" aria-hidden="true"><path d="M0 13 20 0v8h48v10H20v8z" fill="currentColor"/></svg></button>` : ''}<button class="btn chance" data-key="chance" data-act="chance"><span>Chance</span><b aria-hidden="true">?</b></button></div>`}
-      ${inbox.length || waiting.length || drawInbox.length || drawWaiting.length || myCards.length ? `<div class="asks">
-        ${myCards.map(cardHtml).join('')}
-        ${drawInbox.map((d) => `<div class="ask"><p><strong>${esc(nameOf(d.p, { caps: true }))}</strong> wants to take a <strong>Chance</strong> card</p>
+      ${inbox.length || waiting.length || drawInbox.length || drawWaiting.length || myCards.length || theirCards.length ? `<div class="asks">
+        ${[...myCards, ...theirCards].map(cardHtml).join('')}
+        ${drawInbox.map((d) => `<div class="ask"><p><strong>${esc(nameOf(d.p, { caps: true }))}</strong> ${d.p === game.me ? 'want' : 'wants'} to take a <strong>Chance</strong> card</p>
           <div class="row"><button class="btn small" data-key="yes${d.id}" data-draw="${esc(d.id)}">Confirm</button><button class="btn soft small" data-key="no${d.id}" data-no="${esc(d.id)}">Decline</button></div></div>`).join('')}
-        ${drawWaiting.map((d) => `<div class="ask waiting"><p>Waiting for another player to confirm your Chance card</p><button class="link" data-key="no${d.id}" data-no="${esc(d.id)}">Cancel</button></div>`).join('')}
-        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.from === BANK ? 'wants' : 'asks for'} <strong class="num">${money(a.amt)}</strong>${a.from === BANK ? ' from the bank' : ''}${a.note ? ` for ${esc(a.note)}` : ''}</p>
+        ${drawWaiting.map((d) => `<div class="ask waiting"><p>Waiting for ${esc(ownerName())} to confirm your Chance card</p><button class="link" data-key="no${d.id}" data-no="${esc(d.id)}">Cancel</button></div>`).join('')}
+        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.to === game.me ? 'want' : a.from === BANK ? 'wants' : 'asks for'} <strong class="num">${money(a.amt)}</strong>${a.from === BANK ? ' from the bank' : ''}${a.note ? ` for ${esc(a.note)}` : ''}</p>
           <div class="row"><button class="btn small" data-key="yes${a.id}" data-yes="${esc(a.id)}">${a.from === BANK ? 'Confirm' : 'Pay'} ${money(a.amt)}</button><button class="btn soft small" data-key="no${a.id}" data-no="${esc(a.id)}">Decline</button></div></div>`).join('')}
-        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${a.from === BANK ? `${esc(confirmer(a))} to confirm` : `${esc(nameOf(a.from))} to pay`} ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
+        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${a.from === BANK ? `${esc(ownerName())} to confirm` : `${esc(nameOf(a.from))} to pay`} ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
       </div>` : ''}
     </section>
     <section class="others" aria-label="Pay someone">
       <ul class="people">
         ${others.map((p) => {
-          const inner = `${deed(p)}<span class="who">${esc(p.name)}${p.out ? '<small>Out of the game</small>' : ''}</span><span class="num">${money(p.balance)}</span>`;
+          const inner = `${deed(p)}<span class="who">${esc(p.name)}${p.out ? '<small>Out of the game</small>' : p.id === jailFree ? '<small>Has Get Out of Jail Free</small>' : ''}</span><span class="num">${money(p.balance)}</span>`;
           return `<li>${p.out || my.out ? `<div class="person ${p.out ? 'out' : ''}">${inner}</div>` : `<button class="person" data-key="${esc(p.id)}" data-pay="${esc(p.id)}">${inner}</button>`}</li>`;
         }).join('')}
         ${others.length ? '' : '<li><button class="person" data-key="invite2" data-act="invite"><span class="who">Nobody else is here yet<small>Invite players to join this game</small></span></button></li>'}
-        ${my.out && !(hasBanker() && isBanker()) ? '' : `<li><button class="person" data-key="bank" data-pay="bank">${plainDeed(esc(g.cur))}<span class="who">Bank<small>${bankRow}</small></span></button></li>`}
+        ${my.out ? '' : `<li><button class="person" data-key="bank" data-pay="bank">${plainDeed(esc(g.cur))}<span class="who">Bank<small>${bankRow}</small></span></button></li>`}
         ${my.out ? '' : `
         ${g.pot ? `<li><button class="person" data-key="pot" data-pay="pot">${plainDeed('P')}<span class="who">Free Parking<small>Pay fines in, or take the jackpot</small></span><span class="num">${money(S().pot)}</span></button></li>` : ''}
         ${active().length > 2 ? `<li><button class="person" data-key="everyone" data-pay="everyone">${plainDeed('∗')}<span class="who">Everyone<small>Pay or collect from each player</small></span></button></li>` : ''}`}
@@ -491,7 +507,7 @@ function historyHtml() {
     else {
       text = h.k === 'out' ? `${esc(nameOf(h.p, { caps: true }))} went bankrupt`
         : `${esc(nameOf(h.from, { caps: true }))} paid ${esc(nameOf(h.to))} <strong class="num">${money(h.amt)}</strong>${h.note ? ` for ${esc(h.note)}` : ''}`;
-      undo = !h.undone && (h.by === game.me || (h.from === BANK && h.to === game.me) || (hasBanker() && isBanker()));
+      undo = !h.undone && (h.by === game.me || (h.from === BANK && h.to === game.me) || isOwner());
     }
     return `<li><time>${time(h.at)}</time><span class="${h.undone ? 'undone' : ''}">${text}</span>${undo ? `<button class="link" data-key="u${esc(h.id)}" data-undo="${esc(h.id)}">Undo</button>` : '<span></span>'}</li>`;
   }).join('')}</ul>${S().history.length > rows.length ? `<button class="link" data-key="all" data-act="all">Show all ${S().history.length}</button>` : ''}`;
@@ -501,17 +517,21 @@ const voidAll = (events) => () => { if (game) commit(...events.map((e) => ({ k: 
 
 async function passGo() {
   const amt = S().game.go;
-  const done = await commit({ k: 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
-  toast(`${confirmer(done[0], true)} needs to confirm your ${money(amt)}`);
+  const done = await commit({ k: isOwner() ? 'pay' : 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
+  if (isOwner()) toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
+  else toast(`${ownerName()} needs to confirm your ${money(amt)}`);
 }
 
 /* ---------- Chance ---------- */
 
-const canConfirmDraw = (d) => d.p !== game.me && !me().out;
+const canConfirmDraw = () => isOwner();
 const fineTo = () => (S().game.pot ? POT : BANK);
 
+/** A card that's been turned over. Everyone sees it, but only its player gets buttons. */
 function cardHtml(d) {
+  const mine = d.p === game.me;
   const c = CHANCE[d.card];
+  const amt = c.amt ? price(c.amt) : 0;
   const go = S().game.go;
   const id = esc(d.id);
   const act = (label, what, soft) => `<button class="btn small${soft ? ' soft' : ''}" data-key="${what}${id}" data-card="${id}" data-what="${what}">${label}</button>`;
@@ -519,18 +539,19 @@ function cardHtml(d) {
   let text = c.text ?? '';
   let buttons = act('Done', 'done');
   const others = active().length - 1;
-  if (c.does === 'collectGo' && go) buttons = act(`Collect ${money(go)}`, 'go');
+  if (c.does === 'collectGo' && go) { text = `Collect ${money(go)}.`; buttons = act(`Collect ${money(go)}`, 'go'); }
   if (c.does === 'maybeGo' && go) { text = `If you pass GO, collect ${money(go)}.`; buttons = act(`Passed GO, collect ${money(go)}`, 'go') + act('Didn’t pass GO', 'done', true); }
-  if (c.does === 'collect') { text = `Collect ${money(c.amt)}.`; buttons = act(`Collect ${money(c.amt)}`, 'collect'); }
-  if (c.does === 'pay') { text = `Pay ${money(c.amt)}.`; buttons = act(`Pay ${money(c.amt)}`, 'pay'); }
-  if (c.does === 'payEach' && others) { text = `Pay each player ${money(c.amt)}.`; buttons = act(`Pay ${money(c.amt * others)} in total`, 'payEach'); }
-  if (c.does === 'repairs') { text = `Pay ${money(c.house)} for each house and ${money(c.hotel)} for each hotel.`; buttons = act('Count houses and hotels', 'repairs'); }
-  return `<article class="chance-card"><p class="deck">Chance</p><h2>${esc(c.title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}<div class="row">${buttons}</div></article>`;
+  if (c.does === 'collect') { text = `Collect ${money(amt)}.`; buttons = act(`Collect ${money(amt)}`, 'collect'); }
+  if (c.does === 'pay') { text = `Pay ${money(amt)}.`; buttons = act(`Pay ${money(amt)}`, 'pay'); }
+  if (c.does === 'payEach' && others) { text = `Pay each player ${money(amt)}.`; buttons = act(`Pay ${money(cents(amt * others))} in total`, 'payEach'); }
+  if (c.does === 'repairs') { text = `Pay ${money(price(c.house))} for each house and ${money(price(c.hotel))} for each hotel.`; buttons = act('Count houses and hotels', 'repairs'); }
+  return `<article class="chance-card"><p class="deck">${mine ? 'Chance' : `${esc(nameOf(d.p))} drew a Chance card`}</p><h2>${esc(c.title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}${mine ? `<div class="row">${buttons}</div>` : ''}</article>`;
 }
 
 async function drawChance() {
   if (S().draws.some((d) => d.p === game.me)) { toast('You’re already waiting for a Chance card'); return; }
-  await commit({ k: 'draw', p: game.me, deck: 'chance' });
+  const [d] = await commit({ k: 'draw', p: game.me, deck: 'chance' });
+  if (isOwner()) confirmDraw(d.id);
 }
 
 async function confirmDraw(id) {
@@ -538,7 +559,7 @@ async function confirmDraw(id) {
   if (!d) return;
   const card = pickCard(S().pile, id);
   await commit({ k: 'card', ref: id, card });
-  toast(`${nameOf(d.p, { caps: true })} drew ${CHANCE[card].title}`);
+  if (d.p !== game.me) toast(`${nameOf(d.p, { caps: true })} drew ${CHANCE[card].title}`);
 }
 
 /** Settle a card: move the money it calls for and put it away. */
@@ -562,7 +583,7 @@ async function settleCard(id, pays = []) {
 function playCard(id, what) {
   const d = S().cards.find((x) => x.id === id);
   if (!d) return;
-  const { amt } = CHANCE[d.card];
+  const amt = price(CHANCE[d.card].amt ?? 0);
   if (what === 'done') settleCard(id);
   else if (what === 'go') settleCard(id, [{ from: BANK, to: game.me, amt: S().game.go, note: 'passing GO' }]);
   else if (what === 'collect') settleCard(id, [{ from: BANK, to: game.me, amt }]);
@@ -572,13 +593,14 @@ function playCard(id, what) {
 }
 
 function openRepairs(id) {
-  const { house, hotel } = CHANCE.repairs;
+  const house = price(CHANCE.repairs.house);
+  const hotel = price(CHANCE.repairs.hotel);
   const count = { house: 0, hotel: 0 };
   const line = (what, label, each) => `<div class="stepper"><span>${label}<small>${money(each)} each</small></span>
     <button type="button" class="btn soft" data-step="-1" data-of="${what}" aria-label="One less">−</button><output class="num" data-count="${what}">0</output><button type="button" class="btn soft" data-step="1" data-of="${what}" aria-label="One more">+</button></div>`;
   openSheet(`${head('Repairs')}${line('house', 'Houses', house)}${line('hotel', 'Hotels', hotel)}<button class="btn wide" data-pay-repairs></button>`);
   const pay = $('[data-pay-repairs]', sheet);
-  const total = () => count.house * house + count.hotel * hotel;
+  const total = () => cents(count.house * house + count.hotel * hotel);
   const update = () => {
     for (const o of sheet.querySelectorAll('[data-count]')) o.textContent = count[o.dataset.count];
     pay.textContent = total() ? `Pay ${money(total())}` : 'No buildings, nothing to pay';
@@ -645,17 +667,17 @@ const head = (title, icon = '') => `<header>${icon}<h2 id="sheet-title" tabindex
 /** What you can do with the row you tapped. */
 function payModes(id) {
   const mine = game.me;
-  const banker = hasBanker() && isBanker();
+  const owner = isOwner();
   if (id === BANK) {
     const modes = [];
     if (!me().out) modes.push({ label: 'Pay', k: 'pay', from: mine, to: BANK }, { label: 'Buy a place', buy: true });
-    if (!me().out) modes.push({ label: 'Collect', k: 'ask', from: BANK, to: mine });
+    if (!me().out) modes.push({ label: 'Collect', k: owner ? 'pay' : 'ask', from: BANK, to: mine });
     return modes;
   }
   if (id === POT) return [{ label: 'Pay in', k: 'pay', from: mine, to: POT }, { label: 'Take jackpot', k: 'pay', from: POT, to: mine, fill: S().pot }];
   if (id === EVERYONE) return [{ label: 'Pay each', k: 'pay', from: mine, to: EVERYONE }, { label: 'Ask each', k: 'ask', from: EVERYONE, to: mine }];
   const modes = [{ label: 'Pay', k: 'pay', from: mine, to: id }, { label: 'Ask for money', k: 'ask', from: id, to: mine }];
-  if (banker) modes.push({ label: 'Bank pays', k: 'pay', from: BANK, to: id });
+  if (owner) modes.push({ label: 'Bank pays', k: 'pay', from: BANK, to: id });
   return modes;
 }
 
@@ -671,13 +693,13 @@ function openPay(id) {
   openSheet(`${head(title, icon)}
   <form class="stack" novalidate autocomplete="off">
     <div class="tabs">${modes.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="${!i}">${m.label}</button>`).join('')}</div>
-    ${id === BANK ? `<div class="places" hidden>${PLACES.map((set, s) => `<div class="set${set.places.length % 3 ? ' two' : ''}">${set.places.map(([name, price], i) => `<button type="button" data-place="${s}.${i}"${set.color ? ` style="--c:var(--${set.color})"` : ' class="plain"'}><span>${esc(name)}</span><b class="num">${money(price)}</b></button>`).join('')}</div>`).join('')}</div>` : ''}
+    ${id === BANK ? `<div class="places" hidden>${PLACES.map((set, s) => `<div class="set${set.places.length % 3 ? ' two' : ''}">${set.places.map(([name, cost], i) => `<button type="button" data-place="${s}.${i}"${set.color ? ` style="--c:var(--${set.color})"` : ' class="plain"'}><span>${esc(name)}</span><b class="num">${money(price(cost))}</b></button>`).join('')}</div>`).join('')}</div>` : ''}
     <div class="pad stack"><div class="amount-box">
       <label class="amount-field${symbolLast() ? ' last' : ''}"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="none" placeholder="0" maxlength="13" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
       <button type="button" class="link clear" hidden>Clear</button>
       <p class="left muted" id="left" aria-live="polite"></p>
     </div>
-    <div class="notes" role="group" aria-label="Add notes">${NOTES.map((n) => `<button type="button" class="note" data-add="${n}" aria-label="Add ${n}" style="--paper:var(--n${n})">${n}</button>`).join('')}</div>
+    <div class="notes" role="group" aria-label="Add notes">${NOTES.map((n) => `<button type="button" class="note" data-add="${price(n)}" aria-label="Add ${price(n)}" style="--paper:var(--n${n})">${price(n)}</button>`).join('')}</div>
     <div class="keys" role="group" aria-label="Number pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((c) => `<button type="button" data-press="${c}"${c === 'back' ? ' aria-label="Delete last digit"' : c === '.' ? ' aria-label="Decimal point"' : ''}>${c === 'back' ? '<svg viewBox="0 0 28 20" aria-hidden="true"><path d="M9 2h16v16H9L2 10zM13 7l6 6m0-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>' : c}</button>`).join('')}</div>
     <label class="field" id="why" hidden><span>What for? <span class="muted" style="font-weight:450">(optional)</span></span><input name="note" maxlength="40" placeholder="rent, a house, tax…"></label>
     <div class="row"><button type="button" class="btn soft" data-why>Add note</button><button class="btn wide" data-submit></button></div></div>
@@ -708,7 +730,7 @@ function openPay(id) {
     left.className = `left ${problem ? 'error' : 'muted'}`;
     left.textContent = problem
       || (mode.from === game.me ? `${everyone && amt ? `${money(total)} in total. ` : ''}${place ? `${place}. ` : ''}You’ll have ${money(me().balance - total)} left.`
-        : mode.k === 'ask' ? (everyone ? `Each of the ${people} players gets a request.` : mode.from === BANK ? `${confirmer(mode, true)} has to confirm this.` : `${nameOf(mode.from, { caps: true })} gets a request to approve.`)
+        : mode.k === 'ask' ? (everyone ? `Each of the ${people} players gets a request.` : mode.from === BANK ? `${ownerName()} has to confirm this.` : `${nameOf(mode.from, { caps: true })} gets a request to approve.`)
           : mode.to === game.me ? `You’ll have ${money(me().balance + amt)}.`
             : `${nameOf(mode.to, { caps: true })} will have ${money((S().players.get(mode.to)?.balance ?? 0) + amt)}.`);
     const verb = mode.from === BANK && mode.to === game.me ? 'Collect' : mode.k === 'ask' ? 'Ask for' : mode.to === game.me ? 'Collect' : 'Pay';
@@ -731,11 +753,11 @@ function openPay(id) {
   };
   for (const b of sheet.querySelectorAll('[data-place]')) b.onclick = () => {
     const [s, i] = b.dataset.place.split('.');
-    const [name, price] = PLACES[s].places[i];
+    const [name, cost] = PLACES[s].places[i];
     setMode(modes[0]);
     place = name;
     form.note.value = name;
-    input.value = price;
+    input.value = price(cost);
     filled = true;
     update();
     submit.focus();
@@ -787,7 +809,7 @@ function openPay(id) {
     }));
     closeSheet();
     const done = await commit(...events);
-    if (k === 'ask' && from === BANK) toast(`${confirmer(done[0], true)} needs to confirm your ${money(amt)}`);
+    if (k === 'ask' && from === BANK) toast(`${ownerName()} needs to confirm your ${money(amt)}`);
     else if (k === 'ask') toast(`Asked ${everyone ? 'everyone' : nameOf(from)} for ${money(amt)}`, { undo: () => commit(...done.map((e) => ({ k: 'no', ref: e.id }))) });
     else if (to === game.me) toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
     else toast(paidText(from, everyone ? 'everyone' : nameOf(to), amt) + (everyone ? ' each' : ''), { undo: voidAll(done) });

@@ -27,12 +27,15 @@ After a minute or so it's live at `https://YOUR-NAME.github.io/table-bank/`.
 One person starts a game and shows the QR code. Everyone else scans it or types
 the 6-character code. Tap a player, the bank or "Everyone" to pay or ask for money.
 
-- Money from the bank, including for passing GO, needs another player to confirm
-  it. If one person runs the bank, they confirm, and someone else confirms theirs.
+- Whoever created the game is its owner. Only they can confirm money from the bank
+  (including for passing GO) and Chance cards. Their own go straight through.
+- New games count in millions: start with 15M, 2M for passing GO, and places from
+  0.6M to 4M. Pick another currency for the classic 1500, 200 and 60 to 400. Prices
+  and Chance amounts follow the starting money.
 - Tap the bank and **Buy a place** to pay the standard US price for any property,
   railroad or utility. You can change the amount first, for example after an auction.
-- Tap **Chance** to take a card from the standard 16-card US deck. Another player
-  confirms, then the card is turned over and its money is one tap away. Cards don't
+- Tap **Chance** to take a card from the standard 16-card US deck. The owner
+  confirms, then everyone sees the card and its player settles it with one tap. Cards don't
   repeat until the deck runs out.
 - Every payment can be undone, from the message that pops up or from the history.
 - If a phone dies, open the game on another one and pick yourself from the list.

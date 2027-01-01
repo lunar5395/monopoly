@@ -1,4 +1,5 @@
 // What it costs to buy each place from the bank (standard US board), by set.
+// These are the classic prices. Games in millions divide them by 100 (0.6M to 4M).
 export const PLACES = [
   { color: 'brown', places: [['Mediterranean Avenue', 60], ['Baltic Avenue', 60]] },
   { color: 'sky', places: [['Oriental Avenue', 100], ['Vermont Avenue', 100], ['Connecticut Avenue', 120]] },
