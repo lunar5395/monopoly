@@ -1,0 +1,683 @@
+import { Logs, replay, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js';
+import { Sync } from './net.js';
+import qrcode from '../vendor/qrcode.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const view = $('#view');
+const sheet = $('#sheet');
+const toasts = $('#toasts');
+
+const NOTES = [1, 5, 10, 20, 50, 100, 500];
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+const COLOR_NAMES = { red: 'Red', navy: 'Dark blue', green: 'Green', yellow: 'Yellow', orange: 'Orange', pink: 'Pink', sky: 'Light blue', brown: 'Brown' };
+const EVERYONE = 'everyone';
+
+/* ---------- small helpers ---------- */
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const newId = () => crypto.randomUUID().slice(0, 18);
+const cleanCode = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+const isCode = (s) => s.length === 6 && [...s].every((c) => ALPHABET.includes(c));
+function newCode() {
+  let code = '';
+  while (code.length < 6) {
+    const b = crypto.getRandomValues(new Uint8Array(1))[0];
+    if (b < 248) code += ALPHABET[b % 31];
+  }
+  return code;
+}
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode or full */ } },
+  del(key) { try { localStorage.removeItem(key); } catch { /* same */ } },
+};
+const device = store.get('tb:device') ?? newId();
+store.set('tb:device', device);
+
+/* ---------- the open game ---------- */
+
+let game = null; // { code, logs, sync, state, me, online, seen, screen, draft, showAll }
+
+const money = (n) => `${n < 0 ? '−' : ''}${game?.state.game?.cur ?? '$'}${Math.abs(n).toLocaleString('en-US')}`;
+const S = () => game.state;
+const me = () => S().players.get(game.me);
+const isBanker = () => S().game.bank === 'open' || S().game.by === game.me;
+const hasBanker = () => S().game.bank === 'banker';
+const active = () => [...S().players.values()].filter((p) => !p.out);
+function nameOf(id, { caps = false } = {}) {
+  if (id === game.me) return caps ? 'You' : 'you';
+  if (id === BANK) return caps ? 'The bank' : 'the bank';
+  if (id === POT) return 'Free Parking';
+  return S().players.get(id)?.name ?? 'someone';
+}
+
+function save() {
+  if (!game) return;
+  // Another tab on this device may have written since we last looked.
+  const old = store.get(`tb:game:${game.code}`);
+  for (const [d, events] of Object.entries(old?.logs ?? {})) game.logs.merge(d, events);
+  store.set(`tb:game:${game.code}`, { logs: game.logs, me: game.me ?? old?.me ?? null, used: Date.now() });
+  if (game.me) try { sessionStorage.setItem(`tb:me:${game.code}`, game.me); } catch { /* fine */ }
+}
+
+/** Add events to this device's log, show them at once, then send them. */
+async function commit(...events) {
+  const g = game;
+  let t = Math.max(Date.now(), g.state.lastT + 1);
+  const full = events.map((e) => ({ id: newId(), by: g.me, at: Date.now(), t: t++, ...e }));
+  g.logs.merge(device, full);
+  for (const e of full) g.seen.add(e.id);
+  g.state = replay(g.logs.events());
+  save();
+  render();
+  g.sync?.publishLog(device);
+  return full;
+}
+
+function openGame(code, { me: mine = null, events = [] } = {}) {
+  closeGame();
+  const saved = store.get(`tb:game:${code}`);
+  let tabMe = null;
+  try { tabMe = sessionStorage.getItem(`tb:me:${code}`); } catch { /* fine */ }
+  const logs = new Logs(saved?.logs);
+  if (events.length) logs.merge(device, events);
+  const state = replay(logs.events());
+  game = {
+    code, logs, state, me: mine ?? tabMe ?? saved?.me ?? null, online: false,
+    seen: new Set(logs.events().map((e) => e.id)), screen: 'table', draft: {}, showAll: false, lost: false,
+  };
+  const g = game;
+  g.sync = new Sync({
+    code, logs, device,
+    onChange: () => { if (game === g) remoteChange(); },
+    onStatus: (online) => { if (game === g) { g.online = online; renderStatus(); } },
+  });
+  g.sync.start().catch(() => toast('This browser can’t encrypt the game, so it can’t connect. Open the site over https.'));
+  g.lostTimer = setTimeout(() => { g.lost = true; if (game === g && !g.state.game) render(); }, 12_000);
+  if (events.length) save();
+  if (location.hash !== `#${code}`) history.pushState(null, '', `#${code}`);
+  render();
+}
+
+function closeGame() {
+  if (!game) return;
+  game.sync.stop();
+  clearTimeout(game.lostTimer);
+  closeSheet();
+  game = null;
+}
+
+function goHome() {
+  closeGame();
+  if (location.hash) history.pushState(null, '', location.pathname + location.search);
+  renderHome();
+}
+
+function remoteChange() {
+  const fresh = game.logs.events().filter((e) => !game.seen.has(e.id));
+  for (const e of fresh) game.seen.add(e.id);
+  const before = new Set(S().history.map((h) => h.id));
+  const asksBefore = new Set(S().asks.map((a) => a.id));
+  game.state = replay(game.logs.events());
+  save();
+  render();
+  refreshSheet();
+  if (!me()) return;
+
+  const paid = S().history.filter((h) => h.k === 'pay' && !before.has(h.id) && !h.undone && h.to === game.me && h.by !== game.me);
+  if (paid.length > 2) {
+    toast(`You received ${money(paid.reduce((n, p) => n + p.amt, 0))} in ${paid.length} payments`, { money: true });
+  } else {
+    for (const p of paid) toast(`${nameOf(p.from, { caps: true })} paid you ${money(p.amt)}${p.note ? ` for ${p.note}` : ''}`, { money: true });
+  }
+  const asked = S().asks.filter((a) => !asksBefore.has(a.id) && canAnswer(a));
+  if (asked.length && sheet.open) toast(`${nameOf(asked[0].to, { caps: true })} asked for ${money(asked[0].amt)}`);
+  if (paid.length || asked.length) navigator.vibrate?.(60);
+}
+
+/* ---------- toasts ---------- */
+
+function toast(text, { money: isMoney = false, undo = null } = {}) {
+  const el = document.createElement('div');
+  el.className = `toast${isMoney ? ' money' : ''}`;
+  const span = document.createElement('span');
+  span.textContent = text;
+  el.append(span);
+  const remove = () => { el.remove(); if (!toasts.childElementCount) toasts.hidePopover(); };
+  if (undo) {
+    const b = document.createElement('button');
+    b.className = 'link';
+    b.textContent = 'Undo';
+    b.onclick = () => { undo(); remove(); };
+    el.append(b);
+  }
+  // One undo on offer at a time. Older ones are still in the history below.
+  if (undo) toasts.querySelector('.can-undo')?.remove();
+  el.classList.toggle('can-undo', !!undo);
+  toasts.append(el);
+  while (toasts.childElementCount > 2) toasts.firstElementChild.remove();
+  // Re-open so toasts sit above a sheet that opened after them.
+  if (toasts.matches(':popover-open')) toasts.hidePopover();
+  toasts.showPopover();
+  setTimeout(() => { if (el.isConnected) remove(); }, undo ? 7000 : 4500);
+}
+
+/* ---------- home ---------- */
+
+function savedGames() {
+  const list = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key.startsWith('tb:game:')) continue;
+    const g = store.get(key);
+    const state = replay(new Logs(g?.logs).events());
+    if (state.game) list.push({ code: key.slice(8), used: g.used ?? 0, names: [...state.players.values()].map((p) => p.name) });
+  }
+  return list.sort((a, b) => b.used - a.used);
+}
+
+function renderHome() {
+  let games = [];
+  try { games = savedGames(); } catch { /* storage blocked */ }
+  view.innerHTML = `
+  <div class="home">
+    <div class="fan" aria-hidden="true">${NOTES.map((n, i) => `<div class="note" style="--paper:var(--n${n});--r:${(i - 3) * 15}deg"><b>${n}</b></div>`).join('')}</div>
+    <div class="stack">
+      <h1>Board game money, on everyone’s phone</h1>
+      <p>Leave the paper money in the box. Pay rent, collect from the bank and see who’s winning. No accounts, nothing to install.</p>
+    </div>
+    <button class="btn wide" data-go="new">Start a new game</button>
+    <form id="join" class="stack" style="gap:.3rem" novalidate>
+      <label for="code" style="font-weight:600">Joining a game?</label>
+      <div class="joinbar">
+        <input id="code" name="code" class="code-input" placeholder="6-letter game code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9">
+        <button class="btn soft">Join</button>
+      </div>
+      <p class="error" role="alert"></p>
+    </form>
+    ${games.length ? `<section><h2>Games on this phone</h2><ul class="games" style="margin-top:.6rem">${games.map((g) => `
+      <li><button data-open="${esc(g.code)}"><strong class="num">${esc(g.code)}</strong> <span class="muted">${esc(g.names.join(', '))}</span></button>
+      <button class="link" data-forget="${esc(g.code)}" aria-label="Remove game ${esc(g.code)}">Remove</button></li>`).join('')}</ul></section>` : ''}
+  </div>`;
+  $('[data-go=new]').onclick = renderNew;
+  $('#join').onsubmit = (ev) => {
+    ev.preventDefault();
+    const code = cleanCode(ev.target.code.value);
+    if (!isCode(code)) { $('.error', ev.target).textContent = 'Game codes are 6 letters and numbers, without 0, O, 1, I or L.'; ev.target.code.focus(); return; }
+    openGame(code);
+  };
+  for (const b of view.querySelectorAll('[data-open]')) b.onclick = () => openGame(b.dataset.open);
+  for (const b of view.querySelectorAll('[data-forget]')) b.onclick = () => {
+    const key = `tb:game:${b.dataset.forget}`;
+    const old = store.get(key);
+    store.del(key);
+    renderHome();
+    toast('Removed from this phone', { undo: () => { store.set(key, old); if (!game) renderHome(); } });
+  };
+  window.scrollTo(0, 0);
+}
+
+const swatches = (picked, taken = new Set()) => `
+  <fieldset><legend>Your color</legend><div class="swatches">${COLORS.map((c) => `
+    <label class="${taken.has(c) ? 'taken' : ''}" title="${COLOR_NAMES[c]}"><input type="radio" name="color" value="${c}" aria-label="${COLOR_NAMES[c]}${taken.has(c) ? ', taken' : ''}" ${c === picked ? 'checked' : ''} ${taken.has(c) ? 'disabled' : ''}><span style="--c:var(--${c})"></span></label>`).join('')}</div></fieldset>`;
+const nameField = (value = '') => `<label class="field"><span>Your name</span><input name="name" maxlength="20" autocomplete="given-name" value="${esc(value)}"></label>`;
+
+function renderNew() {
+  view.innerHTML = `
+  <form class="narrow stack" id="new" novalidate>
+    <h1>New game</h1>
+    ${nameField(store.get('tb:name') ?? '')}
+    ${swatches('red')}
+    <div class="pair">
+      <label class="field"><span>Starting money</span><input name="start" inputmode="numeric" value="1500"></label>
+      <label class="field"><span>For passing GO</span><input name="go" inputmode="numeric" value="200"></label>
+    </div>
+    <label class="field"><span>Currency</span><select name="cur"><option>$</option><option>€</option><option>£</option><option>¥</option><option>₩</option><option value="M">M</option></select></label>
+    <fieldset><legend>Who handles the bank?</legend>
+      <label class="option"><input type="radio" name="bank" value="open" checked><span>Everyone<small>Players collect from the bank themselves. Fastest.</small></span></label>
+      <label class="option"><input type="radio" name="bank" value="banker"><span>Just me<small>I approve every payout from the bank.</small></span></label>
+    </fieldset>
+    <label class="option"><input type="checkbox" name="pot"><span>Free Parking jackpot<small>House rule: fines go in a pot, and whoever lands on Free Parking takes it.</small></span></label>
+    <p class="error" role="alert"></p>
+    <button class="btn wide">Create game</button>
+    <button type="button" class="link" data-back>Back</button>
+  </form>`;
+  const form = $('#new');
+  $('[data-back]').onclick = goHome;
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const fail = (msg, field) => { $('.error', form).textContent = msg; field.focus(); };
+    const name = form.name.value.trim();
+    const start = parseAmount(form.elements.start.value);
+    const go = parseAmount(form.elements.go.value);
+    if (!name) return fail('Enter your name so the others know who they’re paying.', form.elements.name);
+    if (start === null) return fail('Starting money must be a whole number.', form.elements.start);
+    if (go === null) return fail('The amount for passing GO must be a whole number.', form.elements.go);
+    store.set('tb:name', name);
+    const id = newId();
+    const now = Date.now();
+    const base = { by: id, at: now };
+    openGame(newCode(), { me: id, events: [
+      { ...base, id: newId(), t: now, k: 'create', start, go, pot: form.pot.checked, bank: form.bank.value, cur: form.cur.value },
+      { ...base, id: newId(), t: now + 1, k: 'join', p: id, name, color: form.color.value },
+    ] });
+    openInvite();
+  };
+  window.scrollTo(0, 0);
+  if (matchMedia('(pointer: fine)').matches) form.elements.name.focus();
+}
+
+function parseAmount(text) {
+  const t = text.replace(/[\s,]/g, '');
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return n <= MAX_AMOUNT ? n : null;
+}
+
+/* ---------- joining ---------- */
+
+function renderWaiting() {
+  view.innerHTML = `<div class="wait">${game.lost ? `
+    <h1>No answer from ${esc(game.code)}</h1>
+    <p>Check the code, and ask someone in the game to open it on their phone.<br>Still looking.</p>` : `
+    <h1>Finding game ${esc(game.code)}</h1><p>This takes a few seconds.</p>`}
+    <div><button class="btn soft" data-back>Back</button></div></div>`;
+  $('[data-back]').onclick = goHome;
+}
+
+function renderJoin() {
+  const d = game.draft;
+  const old = $('#joinform');
+  if (old) { d.name = old.elements.name.value; d.color = old.color.value; }
+  const focused = old && document.activeElement === old.elements.name ? old.elements.name.selectionStart : null;
+  const players = [...S().players.values()];
+  const taken = new Set(players.map((p) => p.color));
+  if (taken.size >= COLORS.length) taken.clear();
+  if (!d.color || taken.has(d.color)) d.color = COLORS.find((c) => !taken.has(c));
+  view.innerHTML = `
+  <div class="narrow stack">
+    <h1>Join game ${esc(game.code)}</h1>
+    <p>You’ll start with ${money(S().game.start)}.</p>
+    <form id="joinform" class="stack" novalidate>
+      ${nameField(d.name ?? store.get('tb:name') ?? '')}
+      ${swatches(d.color, taken)}
+      <p class="error" role="alert"></p>
+      <button class="btn wide">Join game</button>
+    </form>
+    ${players.length ? `<section class="stack" style="gap:.6rem;margin-top:1rem"><h2>Already playing?</h2><p class="muted">Pick yourself to carry on from this phone.</p>
+      <ul class="people">${players.map((p) => `<li><button class="person" data-be="${esc(p.id)}">${deed(p)}<span class="who">${esc(p.name)}</span><span class="num">${money(p.balance)}</span></button></li>`).join('')}</ul></section>` : ''}
+    <button class="link" data-back>Back</button>
+  </div>`;
+  const form = $('#joinform');
+  if (focused !== null) { form.elements.name.focus(); form.elements.name.setSelectionRange(focused, focused); }
+  $('[data-back]').onclick = () => { if (me()) { game.screen = 'table'; render(); } else goHome(); };
+  for (const b of view.querySelectorAll('[data-be]')) b.onclick = () => become(b.dataset.be);
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const name = form.elements.name.value.trim();
+    const fail = (msg) => { $('.error', form).textContent = msg; form.elements.name.focus(); };
+    if (!name) return fail('Enter your name so the others know who they’re paying.');
+    if (players.some((p) => p.name.toLowerCase() === name.toLowerCase())) return fail(`There’s already a ${name} in this game. If that’s you, pick yourself below.`);
+    store.set('tb:name', name);
+    const id = newId();
+    const color = form.color.value || d.color;
+    become(id);
+    commit({ k: 'join', p: id, name, color });
+  };
+}
+
+function become(id) {
+  game.me = id;
+  game.screen = 'table';
+  game.draft = {};
+  save();
+  render();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- the table ---------- */
+
+const deed = (p) => `<span class="deed" style="--c:var(--${p.color})" aria-hidden="true">${esc([...p.name][0].toUpperCase())}</span>`;
+const plainDeed = (ch) => `<span class="deed plain" aria-hidden="true">${ch}</span>`;
+const paperFor = (n) => NOTES.findLast((v) => n >= v) ?? 1;
+
+// Engraved rosette, like the background of a banknote.
+const ROSETTE = (() => {
+  const ring = (R, r, d, sx) => {
+    let path = '';
+    for (let i = 0; i <= 720; i++) {
+      const a = (i / 720) * Math.PI * 2;
+      const rad = R + d * Math.sin(a * r);
+      path += `${i ? 'L' : 'M'}${(205 + Math.cos(a) * rad * sx).toFixed(1)} ${(100 + Math.sin(a) * rad).toFixed(1)}`;
+    }
+    return path;
+  };
+  let d = '';
+  for (let i = 0; i < 9; i++) d += ring(74 + i * 9, 24, i % 2 ? 9 : -9, 1.35);
+  return `<svg viewBox="0 0 410 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width=".8"/></svg>`;
+})();
+
+const statusHtml = () => `<span class="dot"></span><span>${game.online ? `Game <span class="num">${esc(game.code)}</span>` : 'Offline. Payments will send when you’re back.'}</span>`;
+function renderStatus() {
+  const el = $('.status');
+  if (!el) return;
+  el.innerHTML = statusHtml();
+  el.classList.toggle('offline', !game.online);
+}
+
+let shown = null; // { key, value } of the balance now on screen
+function countTo(el, key, value) {
+  const from = shown?.key === key ? shown.value : value;
+  shown = { key, value };
+  if (from === value || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const start = performance.now();
+  const step = (now) => {
+    if (!el.isConnected) return;
+    const k = Math.min(1, (now - start) / 600);
+    el.textContent = money(Math.round(from + (value - from) * (1 - (1 - k) ** 3)));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  el.textContent = money(from);
+  requestAnimationFrame(step);
+}
+
+function render() {
+  if (!game) return renderHome();
+  if (!S().game) return renderWaiting();
+  if (!me() || game.screen === 'join') return renderJoin();
+  renderTable();
+}
+
+const canAnswer = (a) => a.from === game.me || (a.from === BANK && hasBanker() && isBanker());
+
+function renderTable() {
+  const my = me();
+  const g = S().game;
+  const inbox = S().asks.filter(canAnswer);
+  const waiting = S().asks.filter((a) => a.to === game.me && !canAnswer(a));
+  const others = [...S().players.values()].filter((p) => p.id !== game.me).sort((a, b) => a.out - b.out);
+  const bankRow = hasBanker() ? (isBanker() ? 'You’re the banker' : `Run by ${esc(nameOf(g.by))}`) : 'Pay in or collect';
+  const focusKey = document.activeElement?.closest?.('#view [data-key]')?.dataset.key;
+  const text = money(my.balance);
+
+  view.innerHTML = `
+  <div class="top">
+    <div class="status ${game.online ? '' : 'offline'}" role="status">${statusHtml()}</div>
+    <button class="btn soft small" data-key="invite" data-act="invite">Invite</button>
+    <button class="btn soft small" data-key="menu" data-act="menu">Menu</button>
+  </div>
+  <div class="table">
+    <section class="mine" aria-label="Your money">
+      <div class="note hero" style="--paper:var(--n${paperFor(my.balance)})">${ROSETTE}
+        <span class="corner tl">${esc(my.name)}</span><span class="corner br" aria-hidden="true">${esc(game.code)}</span>
+        <h1 class="amount num${text.length > 7 ? ' long' : ''}">${text}</h1>
+      </div>
+      ${my.out ? '<p>You’re out of the game. You can still follow along here.</p>' : `
+      ${g.go ? `<button class="btn go" data-key="go" data-act="go"><span>Passed GO, ${hasBanker() && !isBanker() ? 'ask for' : 'collect'} ${money(g.go)}</span>
+        <svg viewBox="0 0 68 26" aria-hidden="true"><path d="M0 13 20 0v8h48v10H20v8z" fill="currentColor"/></svg></button>` : ''}`}
+      ${inbox.length || waiting.length ? `<div class="asks">
+        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.to === game.me ? 'ask' : 'asks'} ${a.from === BANK ? 'the bank ' : ''}for <strong class="num">${money(a.amt)}</strong>${a.note ? ` for ${esc(a.note)}` : ''}</p>
+          <div class="row"><button class="btn small" data-key="yes${a.id}" data-yes="${esc(a.id)}">Pay ${money(a.amt)}</button><button class="btn soft small" data-key="no${a.id}" data-no="${esc(a.id)}">Decline</button></div></div>`).join('')}
+        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${esc(nameOf(a.from))} to pay ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
+      </div>` : ''}
+    </section>
+    <section class="others" aria-label="Pay someone">
+      <ul class="people">
+        ${others.map((p) => {
+          const inner = `${deed(p)}<span class="who">${esc(p.name)}${p.out ? '<small>Out of the game</small>' : ''}</span><span class="num">${money(p.balance)}</span>`;
+          return `<li>${p.out || my.out ? `<div class="person ${p.out ? 'out' : ''}">${inner}</div>` : `<button class="person" data-key="${esc(p.id)}" data-pay="${esc(p.id)}">${inner}</button>`}</li>`;
+        }).join('')}
+        ${others.length ? '' : '<li><button class="person" data-key="invite2" data-act="invite"><span class="who">Nobody else is here yet<small>Invite players to join this game</small></span></button></li>'}
+        ${my.out && !(hasBanker() && isBanker()) ? '' : `<li><button class="person" data-key="bank" data-pay="bank">${plainDeed(esc(g.cur))}<span class="who">Bank<small>${bankRow}</small></span></button></li>`}
+        ${my.out ? '' : `
+        ${g.pot ? `<li><button class="person" data-key="pot" data-pay="pot">${plainDeed('P')}<span class="who">Free Parking<small>Pay fines in, or take the jackpot</small></span><span class="num">${money(S().pot)}</span></button></li>` : ''}
+        ${active().length > 2 ? `<li><button class="person" data-key="everyone" data-pay="everyone">${plainDeed('∗')}<span class="who">Everyone<small>Pay or collect from each player</small></span></button></li>` : ''}`}
+      </ul>
+    </section>
+    <section class="history"><h2>What’s happened</h2>${historyHtml()}</section>
+  </div>`;
+
+  countTo($('.hero .amount'), `${game.code}${game.me}`, my.balance);
+  if (focusKey) [...view.querySelectorAll('[data-key]')].find((b) => b.dataset.key === focusKey)?.focus({ preventScroll: true });
+}
+
+function historyHtml() {
+  const rows = game.showAll ? S().history : S().history.slice(0, 12);
+  const time = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `<ul class="ledger">${rows.map((h) => {
+    let text;
+    let undo = false;
+    if (h.k === 'join') text = `${esc(nameOf(h.p, { caps: true }))} joined with ${money(S().game.start)}`;
+    else {
+      text = h.k === 'out' ? `${esc(nameOf(h.p, { caps: true }))} went bankrupt`
+        : `${esc(nameOf(h.from, { caps: true }))} paid ${esc(nameOf(h.to))} <strong class="num">${money(h.amt)}</strong>${h.note ? ` for ${esc(h.note)}` : ''}`;
+      undo = !h.undone && (h.by === game.me || (hasBanker() && isBanker()));
+    }
+    return `<li><time>${time(h.at)}</time><span class="${h.undone ? 'undone' : ''}">${text}</span>${undo ? `<button class="link" data-key="u${esc(h.id)}" data-undo="${esc(h.id)}">Undo</button>` : '<span></span>'}</li>`;
+  }).join('')}</ul>${S().history.length > rows.length ? `<button class="link" data-key="all" data-act="all">Show all ${S().history.length}</button>` : ''}`;
+}
+
+const voidAll = (events) => () => { if (game) commit(...events.map((e) => ({ k: 'void', ref: e.id }))); };
+
+async function passGo() {
+  const amt = S().game.go;
+  if (hasBanker() && !isBanker()) {
+    await commit({ k: 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
+    return;
+  }
+  const done = await commit({ k: 'pay', from: BANK, to: game.me, amt, note: 'passing GO' });
+  toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
+}
+
+const paidText = (from, to, amt) => `${from === BANK ? 'The bank paid' : 'Paid'} ${to} ${money(amt)}`;
+
+async function answer(id) {
+  const a = S().asks.find((x) => x.id === id);
+  if (!a) return;
+  if (a.from === game.me && a.amt > me().balance) {
+    toast(`You’re ${money(a.amt - me().balance)} short. Raise some money, or declare bankruptcy in the menu.`);
+    return;
+  }
+  const done = await commit({ k: 'pay', from: a.from, to: a.to, amt: a.amt, note: a.note, req: a.id });
+  toast(paidText(a.from, nameOf(a.to), a.amt), { undo: voidAll(done) });
+}
+
+view.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b || !game) return;
+  const d = b.dataset;
+  if (d.pay) openPay(d.pay);
+  else if (d.yes) answer(d.yes);
+  else if (d.no) commit({ k: 'no', ref: d.no });
+  else if (d.undo) commit({ k: 'void', ref: d.undo });
+  else if (d.act === 'go') passGo();
+  else if (d.act === 'invite') openInvite();
+  else if (d.act === 'menu') openMenu();
+  else if (d.act === 'all') { game.showAll = true; render(); }
+});
+
+/* ---------- sheets ---------- */
+
+let refreshSheet = () => {};
+function openSheet(html) {
+  refreshSheet = () => {};
+  sheet.innerHTML = `<div class="sheet">${html}</div>`;
+  for (const b of sheet.querySelectorAll('[data-close]')) b.onclick = closeSheet;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+  $('#sheet-title', sheet)?.focus();
+}
+function closeSheet() { refreshSheet = () => {}; if (sheet.open) sheet.close(); }
+sheet.addEventListener('close', () => { refreshSheet = () => {}; });
+sheet.addEventListener('click', (ev) => {
+  if (ev.target !== sheet) return;
+  const r = sheet.getBoundingClientRect();
+  if (ev.clientY < r.top || ev.clientY > r.bottom || ev.clientX < r.left || ev.clientX > r.right) closeSheet();
+});
+const head = (title, icon = '') => `<header>${icon}<h2 id="sheet-title" tabindex="-1">${title}</h2><button type="button" class="btn soft small" data-close>Close</button></header>`;
+
+/** What you can do with the row you tapped. */
+function payModes(id) {
+  const mine = game.me;
+  const banker = hasBanker() && isBanker();
+  if (id === BANK) {
+    const modes = [];
+    if (!me().out) modes.push({ label: 'Pay the bank', k: 'pay', from: mine, to: BANK });
+    if (!me().out) modes.push(isBanker() ? { label: 'Collect', k: 'pay', from: BANK, to: mine } : { label: 'Ask the bank', k: 'ask', from: BANK, to: mine });
+    return modes;
+  }
+  if (id === POT) return [{ label: 'Pay in', k: 'pay', from: mine, to: POT }, { label: 'Take jackpot', k: 'pay', from: POT, to: mine, fill: S().pot }];
+  if (id === EVERYONE) return [{ label: 'Pay each', k: 'pay', from: mine, to: EVERYONE }, { label: 'Ask each', k: 'ask', from: EVERYONE, to: mine }];
+  const modes = [{ label: 'Pay', k: 'pay', from: mine, to: id }, { label: 'Ask for money', k: 'ask', from: id, to: mine }];
+  if (banker) modes.push({ label: 'Bank pays', k: 'pay', from: BANK, to: id });
+  return modes;
+}
+
+function openPay(id) {
+  const modes = payModes(id);
+  if (!modes.length) return;
+  const p = S().players.get(id);
+  const title = id === EVERYONE ? 'Everyone' : id === BANK ? 'Bank' : esc(nameOf(id, { caps: true }));
+  const icon = p ? deed(p) : id === BANK ? plainDeed(esc(S().game.cur)) : id === POT ? plainDeed('P') : plainDeed('∗');
+  const everyone = id === EVERYONE;
+  let mode = modes[0];
+
+  openSheet(`${head(title, icon)}
+  <form class="stack" novalidate autocomplete="off">
+    <div class="tabs">${modes.map((m, i) => `<button type="button" data-mode="${i}" aria-pressed="${!i}">${m.label}</button>`).join('')}</div>
+    <div>
+      <label class="amount-field"><span aria-hidden="true">${esc(S().game.cur)}</span><input name="amount" inputmode="numeric" placeholder="0" maxlength="10" size="4" aria-label="Amount${everyone ? ' per player' : ''}" aria-describedby="left"></label>
+      <p class="left muted" id="left" aria-live="polite"></p>
+    </div>
+    <div class="notes" role="group" aria-label="Add notes">${NOTES.map((n) => `<button type="button" class="note" data-add="${n}" aria-label="Add ${n}" style="--paper:var(--n${n})">${n}</button>`).join('')}<button type="button" class="clear">Clear</button></div>
+    <label class="field"><span>What for? <span class="muted" style="font-weight:450">(optional)</span></span><input name="note" maxlength="40" placeholder="rent, a house, tax…"></label>
+    <button class="btn wide" data-submit></button>
+  </form>`);
+
+  const form = $('form', sheet);
+  const input = form.amount;
+  const left = $('#left', sheet);
+  const submit = $('[data-submit]', sheet);
+  const targets = () => active().filter((x) => x.id !== game.me).map((x) => x.id);
+
+  const check = () => {
+    const raw = input.value.trim();
+    const amt = raw === '' ? 0 : parseAmount(raw);
+    const people = everyone ? targets().length : 1;
+    const total = (amt ?? 0) * people;
+    let problem = '';
+    if (amt === null) problem = 'Enter a whole number.';
+    else if (mode.from === game.me && total > me().balance) problem = `You’re ${money(total - me().balance)} short.`;
+    else if (mode.from === POT && amt > S().pot) problem = `There’s only ${money(S().pot)} in the pot.`;
+    return { amt: amt ?? 0, total, people, problem };
+  };
+  const update = () => {
+    const { amt, total, people, problem } = check();
+    left.className = `left ${problem ? 'error' : 'muted'}`;
+    left.textContent = problem
+      || (mode.from === game.me ? `${everyone && amt ? `${money(total)} in total. ` : ''}You’ll have ${money(me().balance - total)} left.`
+        : mode.k === 'ask' ? (everyone ? `Each of the ${people} players gets a request.` : `${nameOf(mode.from, { caps: true })} gets a request to approve.`)
+          : mode.to === game.me ? `You’ll have ${money(me().balance + amt)}.`
+            : `${nameOf(mode.to, { caps: true })} will have ${money((S().players.get(mode.to)?.balance ?? 0) + amt)}.`);
+    const verb = mode.k === 'ask' ? 'Ask for' : mode.to === game.me ? 'Collect' : 'Pay';
+    submit.textContent = `${verb} ${money(amt)}${everyone ? ' each' : ''}`;
+  };
+
+  for (const b of sheet.querySelectorAll('[data-mode]')) b.onclick = () => {
+    mode = modes[b.dataset.mode];
+    for (const o of sheet.querySelectorAll('[data-mode]')) o.setAttribute('aria-pressed', o === b);
+    if (mode.fill) input.value = mode.fill;
+    update();
+  };
+  for (const b of sheet.querySelectorAll('[data-add]')) b.onclick = () => {
+    input.value = Math.min(MAX_AMOUNT, (parseAmount(input.value) ?? 0) + Number(b.dataset.add));
+    update();
+  };
+  $('.clear', sheet).onclick = () => { input.value = ''; update(); };
+  input.oninput = update;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const { amt, problem, people } = check();
+    if (problem || !amt || !people) {
+      left.className = 'left error';
+      left.textContent = problem || 'Enter an amount, or tap the notes.';
+      return;
+    }
+    const note = form.note.value.trim() || undefined;
+    const { k, from, to } = mode;
+    const events = (everyone ? targets() : [null]).map((x) => ({
+      k, amt, note, from: from === EVERYONE ? x : from, to: to === EVERYONE ? x : to,
+    }));
+    closeSheet();
+    const done = await commit(...events);
+    if (k === 'ask') toast(`Asked ${everyone ? 'everyone' : nameOf(from)} for ${money(amt)}`, { undo: () => commit(...done.map((e) => ({ k: 'no', ref: e.id }))) });
+    else if (to === game.me) toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
+    else toast(paidText(from, everyone ? 'everyone' : nameOf(to), amt) + (everyone ? ' each' : ''), { undo: voidAll(done) });
+  };
+  refreshSheet = update;
+  update();
+  // On phones the keyboard would cover the notes, so only focus with a mouse.
+  if (matchMedia('(pointer: fine)').matches) input.focus();
+}
+
+function openInvite() {
+  const url = `${location.origin}${location.pathname}#${game.code}`;
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  openSheet(`${head('Invite players')}
+    <p>Scan this with a phone camera, or open the site and type the code.</p>
+    <div class="qr" role="img" aria-label="QR code for the join link">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}</div>
+    <p class="bigcode">${esc(game.code)}</p>
+    <button class="btn wide" data-share>${navigator.share ? 'Share link' : 'Copy link'}</button>
+    <p class="muted">Anyone with this code can join and move money, so only share it with your table.</p>`);
+  $('[data-share]', sheet).onclick = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Table Bank', text: `Join our game: ${game.code}`, url });
+      else { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    } catch (err) { if (err.name !== 'AbortError') toast(`Couldn’t share it. The code is ${game.code}.`); }
+  };
+}
+
+function openMenu() {
+  openSheet(`${head('Menu')}<div class="menu">
+    <button data-do="switch">Switch player<small>Use this phone as someone else</small></button>
+    ${me().out ? '' : '<button data-do="bankrupt">Declare bankruptcy<small>Hand over your money and leave the game</small></button>'}
+    <button data-do="home">Back to start<small>The game stays saved on this phone</small></button></div>`);
+  $('[data-do=switch]', sheet).onclick = () => { closeSheet(); game.screen = 'join'; game.draft = { name: '' }; render(); window.scrollTo(0, 0); };
+  $('[data-do=home]', sheet).onclick = goHome;
+  const b = $('[data-do=bankrupt]', sheet);
+  if (b) b.onclick = openBankrupt;
+}
+
+function openBankrupt() {
+  const others = active().filter((p) => p.id !== game.me);
+  openSheet(`${head('Declare bankruptcy')}
+    <p>${me().balance > 0 ? `Who gets your last ${money(me().balance)}?` : 'Who are you out of money to?'}</p>
+    <ul class="people" style="background:var(--ground)">${others.map((p) => `<li><button class="person" data-to="${esc(p.id)}">${deed(p)}<span class="who">${esc(p.name)}</span></button></li>`).join('')}
+    <li><button class="person" data-to="bank">${plainDeed(esc(S().game.cur))}<span class="who">Bank</span></button></li></ul>`);
+  for (const b of sheet.querySelectorAll('[data-to]')) b.onclick = async () => {
+    const events = [];
+    if (me().balance > 0) events.push({ k: 'pay', from: game.me, to: b.dataset.to, amt: me().balance, note: 'bankruptcy' });
+    events.push({ k: 'out', p: game.me });
+    closeSheet();
+    const done = await commit(...events);
+    toast('You’re out of the game', { undo: voidAll(done) });
+  };
+}
+
+/* ---------- start ---------- */
+
+function route() {
+  const code = cleanCode(decodeURIComponent(location.hash.slice(1)));
+  if (isCode(code)) { if (game?.code !== code) openGame(code); } else { closeGame(); renderHome(); }
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('popstate', route);
+window.addEventListener('storage', (ev) => {
+  if (!game || ev.key !== `tb:game:${game.code}` || !ev.newValue) return;
+  let changed = false;
+  for (const [d, events] of Object.entries(store.get(ev.key)?.logs ?? {})) changed = game.logs.merge(d, events) || changed;
+  if (changed) remoteChange();
+});
+route();
