@@ -9,7 +9,7 @@
 //   sees neither the code nor the contents.
 
 import { connect } from '../vendor/mqtt.esm.js';
-import { RELAYS, KEEP_DAYS } from './config.js?v=3';
+import { RELAYS, KEEP_DAYS } from './config.js?v=4';
 
 const HELLO_EVERY = 25_000;
 const enc = new TextEncoder();

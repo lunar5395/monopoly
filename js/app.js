@@ -1,7 +1,7 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=3';
-import { Sync } from './net.js?v=3';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=4';
+import { Sync } from './net.js?v=4';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -125,7 +125,7 @@ function remoteChange() {
   const fresh = game.logs.events().filter((e) => !game.seen.has(e.id));
   for (const e of fresh) game.seen.add(e.id);
   const before = new Set(S().history.map((h) => h.id));
-  const asksBefore = new Set(S().asks.map((a) => a.id));
+  const asksBefore = new Map(S().asks.map((a) => [a.id, a]));
   game.state = replay(game.logs.events());
   save();
   render();
@@ -137,6 +137,10 @@ function remoteChange() {
     toast(`You received ${money(paid.reduce((n, p) => n + p.amt, 0))} in ${paid.length} payments`, { money: true });
   } else {
     for (const p of paid) toast(`${nameOf(p.from, { caps: true })} paid you ${money(p.amt)}${p.note ? ` for ${p.note}` : ''}`, { money: true });
+  }
+  for (const e of fresh) {
+    const a = e.k === 'no' && e.by !== game.me && asksBefore.get(e.ref);
+    if (a && a.to === game.me) toast(`${nameOf(e.by, { caps: true })} declined your ${money(a.amt)}`);
   }
   const asked = S().asks.filter((a) => !asksBefore.has(a.id) && canAnswer(a));
   if (asked.length && sheet.open) toast(`${nameOf(asked[0].to, { caps: true })} asked for ${money(asked[0].amt)}`);
@@ -242,8 +246,8 @@ function renderNew() {
     </div>
     <label class="field"><span>Currency</span><select name="cur"><option>$</option><option>€</option><option>£</option><option>¥</option><option>₩</option><option value="M">M</option></select></label>
     <fieldset><legend>Who handles the bank?</legend>
-      <label class="option"><input type="radio" name="bank" value="open" checked><span>Everyone<small>Players collect from the bank themselves. Fastest.</small></span></label>
-      <label class="option"><input type="radio" name="bank" value="banker"><span>Just me<small>I approve every payout from the bank.</small></span></label>
+      <label class="option"><input type="radio" name="bank" value="open" checked><span>Everyone<small>Any other player can confirm a payout from the bank.</small></span></label>
+      <label class="option"><input type="radio" name="bank" value="banker"><span>Just me<small>I confirm the others’ payouts. Another player confirms mine.</small></span></label>
     </fieldset>
     <label class="option"><input type="checkbox" name="pot"><span>Free Parking jackpot<small>House rule: fines go in a pot, and whoever lands on Free Parking takes it.</small></span></label>
     <p class="error" role="alert"></p>
@@ -399,7 +403,15 @@ function render() {
   renderTable();
 }
 
-const canAnswer = (a) => a.from === game.me || (a.from === BANK && hasBanker() && isBanker());
+// Nobody can confirm their own money from the bank. With a banker, the banker
+// confirms, and any other player confirms for the banker.
+const needsBanker = (a) => hasBanker() && a.to !== S().game.by;
+function canAnswer(a) {
+  if (a.from === game.me) return true;
+  if (a.from !== BANK || a.to === game.me) return false;
+  return needsBanker(a) ? isBanker() : !me().out;
+}
+const confirmer = (a, caps = false) => (needsBanker(a) ? nameOf(S().game.by) : `${caps ? 'A' : 'a'}nother player`);
 
 function renderTable() {
   const my = me();
@@ -424,12 +436,12 @@ function renderTable() {
         <h1 class="amount num${text.length > 7 ? ' long' : ''}">${text}</h1>
       </div>
       ${my.out ? '<p>You’re out of the game. You can still follow along here.</p>' : `
-      ${g.go ? `<button class="btn go" data-key="go" data-act="go"><span>Passed GO, ${hasBanker() && !isBanker() ? 'ask for' : 'collect'} ${money(g.go)}</span>
+      ${g.go ? `<button class="btn go" data-key="go" data-act="go"><span>Passed GO, collect ${money(g.go)}</span>
         <svg viewBox="0 0 68 26" aria-hidden="true"><path d="M0 13 20 0v8h48v10H20v8z" fill="currentColor"/></svg></button>` : ''}`}
       ${inbox.length || waiting.length ? `<div class="asks">
-        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.to === game.me ? 'ask' : 'asks'} ${a.from === BANK ? 'the bank ' : ''}for <strong class="num">${money(a.amt)}</strong>${a.note ? ` for ${esc(a.note)}` : ''}</p>
-          <div class="row"><button class="btn small" data-key="yes${a.id}" data-yes="${esc(a.id)}">Pay ${money(a.amt)}</button><button class="btn soft small" data-key="no${a.id}" data-no="${esc(a.id)}">Decline</button></div></div>`).join('')}
-        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${esc(nameOf(a.from))} to pay ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
+        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.from === BANK ? 'wants' : 'asks for'} <strong class="num">${money(a.amt)}</strong>${a.from === BANK ? ' from the bank' : ''}${a.note ? ` for ${esc(a.note)}` : ''}</p>
+          <div class="row"><button class="btn small" data-key="yes${a.id}" data-yes="${esc(a.id)}">${a.from === BANK ? 'Confirm' : 'Pay'} ${money(a.amt)}</button><button class="btn soft small" data-key="no${a.id}" data-no="${esc(a.id)}">Decline</button></div></div>`).join('')}
+        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${a.from === BANK ? `${esc(confirmer(a))} to confirm` : `${esc(nameOf(a.from))} to pay`} ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
       </div>` : ''}
     </section>
     <section class="others" aria-label="Pay someone">
@@ -462,7 +474,7 @@ function historyHtml() {
     else {
       text = h.k === 'out' ? `${esc(nameOf(h.p, { caps: true }))} went bankrupt`
         : `${esc(nameOf(h.from, { caps: true }))} paid ${esc(nameOf(h.to))} <strong class="num">${money(h.amt)}</strong>${h.note ? ` for ${esc(h.note)}` : ''}`;
-      undo = !h.undone && (h.by === game.me || (hasBanker() && isBanker()));
+      undo = !h.undone && (h.by === game.me || (h.from === BANK && h.to === game.me) || (hasBanker() && isBanker()));
     }
     return `<li><time>${time(h.at)}</time><span class="${h.undone ? 'undone' : ''}">${text}</span>${undo ? `<button class="link" data-key="u${esc(h.id)}" data-undo="${esc(h.id)}">Undo</button>` : '<span></span>'}</li>`;
   }).join('')}</ul>${S().history.length > rows.length ? `<button class="link" data-key="all" data-act="all">Show all ${S().history.length}</button>` : ''}`;
@@ -472,12 +484,8 @@ const voidAll = (events) => () => { if (game) commit(...events.map((e) => ({ k: 
 
 async function passGo() {
   const amt = S().game.go;
-  if (hasBanker() && !isBanker()) {
-    await commit({ k: 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
-    return;
-  }
-  const done = await commit({ k: 'pay', from: BANK, to: game.me, amt, note: 'passing GO' });
-  toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
+  const done = await commit({ k: 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
+  toast(`${confirmer(done[0], true)} needs to confirm your ${money(amt)}`);
 }
 
 const paidText = (from, to, amt) => `${from === BANK ? 'The bank paid' : 'Paid'} ${to} ${money(amt)}`;
@@ -534,7 +542,7 @@ function payModes(id) {
   if (id === BANK) {
     const modes = [];
     if (!me().out) modes.push({ label: 'Pay the bank', k: 'pay', from: mine, to: BANK });
-    if (!me().out) modes.push(isBanker() ? { label: 'Collect', k: 'pay', from: BANK, to: mine } : { label: 'Ask the bank', k: 'ask', from: BANK, to: mine });
+    if (!me().out) modes.push({ label: 'Collect', k: 'ask', from: BANK, to: mine });
     return modes;
   }
   if (id === POT) return [{ label: 'Pay in', k: 'pay', from: mine, to: POT }, { label: 'Take jackpot', k: 'pay', from: POT, to: mine, fill: S().pot }];
@@ -591,10 +599,10 @@ function openPay(id) {
     left.className = `left ${problem ? 'error' : 'muted'}`;
     left.textContent = problem
       || (mode.from === game.me ? `${everyone && amt ? `${money(total)} in total. ` : ''}You’ll have ${money(me().balance - total)} left.`
-        : mode.k === 'ask' ? (everyone ? `Each of the ${people} players gets a request.` : `${nameOf(mode.from, { caps: true })} gets a request to approve.`)
+        : mode.k === 'ask' ? (everyone ? `Each of the ${people} players gets a request.` : mode.from === BANK ? `${confirmer(mode, true)} has to confirm this.` : `${nameOf(mode.from, { caps: true })} gets a request to approve.`)
           : mode.to === game.me ? `You’ll have ${money(me().balance + amt)}.`
             : `${nameOf(mode.to, { caps: true })} will have ${money((S().players.get(mode.to)?.balance ?? 0) + amt)}.`);
-    const verb = mode.k === 'ask' ? 'Ask for' : mode.to === game.me ? 'Collect' : 'Pay';
+    const verb = mode.from === BANK && mode.to === game.me ? 'Collect' : mode.k === 'ask' ? 'Ask for' : mode.to === game.me ? 'Collect' : 'Pay';
     clear.hidden = !input.value;
     submit.textContent = `${verb} ${money(amt)}${everyone ? ' each' : ''}`;
   };
@@ -645,7 +653,8 @@ function openPay(id) {
     }));
     closeSheet();
     const done = await commit(...events);
-    if (k === 'ask') toast(`Asked ${everyone ? 'everyone' : nameOf(from)} for ${money(amt)}`, { undo: () => commit(...done.map((e) => ({ k: 'no', ref: e.id }))) });
+    if (k === 'ask' && from === BANK) toast(`${confirmer(done[0], true)} needs to confirm your ${money(amt)}`);
+    else if (k === 'ask') toast(`Asked ${everyone ? 'everyone' : nameOf(from)} for ${money(amt)}`, { undo: () => commit(...done.map((e) => ({ k: 'no', ref: e.id }))) });
     else if (to === game.me) toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
     else toast(paidText(from, everyone ? 'everyone' : nameOf(to), amt) + (everyone ? ' each' : ''), { undo: voidAll(done) });
   };
