@@ -4,7 +4,7 @@
 // merges all logs and replays them in the same order, so all phones arrive at
 // the same balances without any one of them being in charge.
 
-import { CHANCE_IDS } from './chance.js?v=7';
+import { CHANCE_IDS } from './chance.js?v=8';
 
 export const BANK = 'bank';
 export const POT = 'pot';
@@ -23,7 +23,8 @@ const CHECKS = {
   join: (e) => str(e.p, 40) && e.p !== BANK && e.p !== POT && str(e.name, 20) && COLORS.includes(e.color),
   pay: (e) => str(e.from, 40) && str(e.to, 40) && e.from !== e.to && amount(e.amt)
     && optStr(e.note, 60) && optStr(e.req, 40),
-  ask: (e) => str(e.from, 40) && str(e.to, 40) && e.from !== e.to && amount(e.amt) && optStr(e.note, 60),
+  ask: (e) => str(e.from, 40) && str(e.to, 40) && e.from !== e.to && amount(e.amt) && optStr(e.note, 60)
+    && optStr(e.group, 40),
   no: (e) => str(e.ref, 40),
   void: (e) => str(e.ref, 40),
   out: (e) => str(e.p, 40),

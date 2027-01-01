@@ -37,6 +37,8 @@ the 6-character code. Tap a player, the bank or "Everyone" to pay or ask for mon
 - Tap **Chance** to take a card from the standard 16-card US deck. The owner
   confirms, then everyone sees the card and its player settles it with one tap. Cards don't
   repeat until the deck runs out.
+- Each player can have at most 3 requests waiting at a time. Asking everyone at once
+  counts as one.
 - Every payment can be undone, from the message that pops up or from the history.
 - If a phone dies, open the game on another one and pick yourself from the list.
 - If you lose signal, keep playing. Payments send when you're back online.

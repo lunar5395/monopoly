@@ -1,9 +1,9 @@
 // Raise the ?v= here and in index.html with each release, so that a phone never
 // mixes cached old files with new ones.
-import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=7';
-import { CHANCE, pickCard } from './chance.js?v=7';
-import { PLACES } from './places.js?v=7';
-import { Sync } from './net.js?v=7';
+import { Logs, replay, cents, BANK, POT, COLORS, MAX_AMOUNT } from './ledger.js?v=8';
+import { CHANCE, pickCard } from './chance.js?v=8';
+import { PLACES } from './places.js?v=8';
+import { Sync } from './net.js?v=8';
 import qrcode from '../vendor/qrcode.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -143,7 +143,7 @@ function remoteChange() {
   if (!me()) return;
 
   const paid = S().history.filter((h) => h.k === 'pay' && !before.has(h.id) && !h.undone && h.to === game.me && h.by !== game.me);
-  if (paid.length > 2) {
+  if (paid.length > 1) {
     toast(`You received ${money(paid.reduce((n, p) => n + p.amt, 0))} in ${paid.length} payments`, { money: true });
   } else {
     for (const p of paid) toast(`${nameOf(p.from, { caps: true })} paid you ${money(p.amt)}${p.note ? ` for ${p.note}` : ''}`, { money: true });
@@ -159,7 +159,7 @@ function remoteChange() {
   if (drawing.length && sheet.open) toast(`${nameOf(drawing[0].p, { caps: true })} wants a Chance card`);
   const drawn = S().history.filter((h) => h.k === 'card' && !before.has(h.id));
   // Your own card is already on screen, unless a sheet is covering it.
-  for (const h of drawn.filter((x) => x.p !== game.me || sheet.open).slice(0, 2)) toast(`${nameOf(h.p, { caps: true })} drew ${CHANCE[h.card].title}`);
+  for (const h of drawn.filter((x) => x.p !== game.me || sheet.open).slice(0, 1)) toast(`${nameOf(h.p, { caps: true })} drew ${CHANCE[h.card].title}`);
   if (paid.length || asked.length || drawing.length || drawn.some((h) => h.p === game.me)) navigator.vibrate?.(60);
 }
 
@@ -179,11 +179,9 @@ function toast(text, { money: isMoney = false, undo = null } = {}) {
     b.onclick = () => { undo(); remove(); };
     el.append(b);
   }
-  // One undo on offer at a time. Older ones are still in the history below.
-  if (undo) toasts.querySelector('.can-undo')?.remove();
+  // Only the latest message shows. Older undos are still in the history below.
   el.classList.toggle('can-undo', !!undo);
-  toasts.append(el);
-  while (toasts.childElementCount > 2) toasts.firstElementChild.remove();
+  toasts.replaceChildren(el);
   // Re-open so toasts sit above a sheet that opened after them.
   if (toasts.matches(':popover-open')) toasts.hidePopover();
   toasts.showPopover();
@@ -436,15 +434,35 @@ function render() {
 // go straight through.
 const canAnswer = (a) => a.from === game.me || (a.from === BANK && isOwner());
 
+const NOTICES_SHOWN = 2;
+/** Requests and cards, most urgent first. Only the top ones show until you ask for the rest. */
+function noticesHtml() {
+  const { asks, draws, cards } = S();
+  const mine = (d) => d.p === game.me;
+  const kept = (d) => d.card === 'jailfree';
+  const button = (label, attr, id, soft) => `<button class="${soft === 'link' ? 'link' : `btn small${soft ? ' soft' : ''}`}" data-key="${attr}${esc(id)}" data-${attr}="${esc(id)}">${label}</button>`;
+  const waitingFor = (text, id) => `<div class="ask waiting"><p>Waiting for ${text}</p>${button('Cancel', 'no', id, 'link')}</div>`;
+  const all = [
+    ...cards.filter((d) => mine(d) && !kept(d)).map(cardHtml),
+    ...draws.filter(canConfirmDraw).map((d) => `<div class="ask"><p><strong>${esc(nameOf(d.p, { caps: true }))}</strong> ${mine(d) ? 'want' : 'wants'} to take a <strong>Chance</strong> card</p>
+      <div class="row">${button('Confirm', 'draw', d.id)}${button('Decline', 'no', d.id, true)}</div></div>`),
+    ...asks.filter(canAnswer).map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.to === game.me ? 'want' : a.from === BANK ? 'wants' : 'asks for'} <strong class="num">${money(a.amt)}</strong>${a.from === BANK ? ' from the bank' : ''}${a.note ? ` for ${esc(a.note)}` : ''}</p>
+      <div class="row">${button(`${a.from === BANK ? 'Confirm' : 'Pay'} ${money(a.amt)}`, 'yes', a.id)}${button('Decline', 'no', a.id, true)}</div></div>`),
+    ...cards.filter((d) => !mine(d) && !kept(d)).map(cardHtml),
+    ...draws.filter((d) => mine(d) && !isOwner()).map((d) => waitingFor(`${esc(ownerName())} to confirm your Chance card`, d.id)),
+    ...asks.filter((a) => a.to === game.me && !canAnswer(a)).map((a) => waitingFor(`${a.from === BANK ? `${esc(ownerName())} to confirm` : `${esc(nameOf(a.from))} to pay`} ${money(a.amt)}`, a.id)),
+    ...cards.filter((d) => mine(d) && kept(d)).map(cardHtml),
+  ];
+  if (!all.length) return '';
+  const more = all.length - NOTICES_SHOWN;
+  if (more <= 0) game.allNotices = false;
+  const shownNow = game.allNotices ? all : all.slice(0, NOTICES_SHOWN);
+  return `<div class="asks">${shownNow.join('')}${more > 0 ? `<button class="btn soft small" data-key="notices" data-act="notices" aria-expanded="${!!game.allNotices}">${game.allNotices ? 'Show less' : `Show ${more} more`}</button>` : ''}</div>`;
+}
+
 function renderTable() {
   const my = me();
   const g = S().game;
-  const inbox = S().asks.filter(canAnswer);
-  const waiting = S().asks.filter((a) => a.to === game.me && !canAnswer(a));
-  const drawInbox = S().draws.filter(canConfirmDraw);
-  const drawWaiting = S().draws.filter((d) => d.p === game.me && !isOwner());
-  const myCards = S().cards.filter((d) => d.p === game.me);
-  const theirCards = S().cards.filter((d) => d.p !== game.me && d.card !== 'jailfree');
   const jailFree = S().cards.find((d) => d.card === 'jailfree')?.p;
   const others = [...S().players.values()].filter((p) => p.id !== game.me).sort((a, b) => a.out - b.out);
   const bankRow = isOwner() ? 'You confirm payouts' : `${esc(ownerName())} confirms payouts`;
@@ -466,15 +484,7 @@ function renderTable() {
       ${my.out ? '<p>You’re out of the game. You can still follow along here.</p>' : `
       <div class="spaces">${g.go ? `<button class="btn go" data-key="go" data-act="go"><span>Passed GO, collect ${money(g.go)}</span>
         <svg viewBox="0 0 68 26" aria-hidden="true"><path d="M0 13 20 0v8h48v10H20v8z" fill="currentColor"/></svg></button>` : ''}<button class="btn chance" data-key="chance" data-act="chance"><span>Chance</span><b aria-hidden="true">?</b></button></div>`}
-      ${inbox.length || waiting.length || drawInbox.length || drawWaiting.length || myCards.length || theirCards.length ? `<div class="asks">
-        ${[...myCards, ...theirCards].map(cardHtml).join('')}
-        ${drawInbox.map((d) => `<div class="ask"><p><strong>${esc(nameOf(d.p, { caps: true }))}</strong> ${d.p === game.me ? 'want' : 'wants'} to take a <strong>Chance</strong> card</p>
-          <div class="row"><button class="btn small" data-key="yes${d.id}" data-draw="${esc(d.id)}">Confirm</button><button class="btn soft small" data-key="no${d.id}" data-no="${esc(d.id)}">Decline</button></div></div>`).join('')}
-        ${drawWaiting.map((d) => `<div class="ask waiting"><p>Waiting for ${esc(ownerName())} to confirm your Chance card</p><button class="link" data-key="no${d.id}" data-no="${esc(d.id)}">Cancel</button></div>`).join('')}
-        ${inbox.map((a) => `<div class="ask"><p><strong>${esc(nameOf(a.to, { caps: true }))}</strong> ${a.to === game.me ? 'want' : a.from === BANK ? 'wants' : 'asks for'} <strong class="num">${money(a.amt)}</strong>${a.from === BANK ? ' from the bank' : ''}${a.note ? ` for ${esc(a.note)}` : ''}</p>
-          <div class="row"><button class="btn small" data-key="yes${a.id}" data-yes="${esc(a.id)}">${a.from === BANK ? 'Confirm' : 'Pay'} ${money(a.amt)}</button><button class="btn soft small" data-key="no${a.id}" data-no="${esc(a.id)}">Decline</button></div></div>`).join('')}
-        ${waiting.map((a) => `<div class="ask waiting"><p>Waiting for ${a.from === BANK ? `${esc(ownerName())} to confirm` : `${esc(nameOf(a.from))} to pay`} ${money(a.amt)}</p><button class="link" data-key="no${a.id}" data-no="${esc(a.id)}">Cancel</button></div>`).join('')}
-      </div>` : ''}
+      ${noticesHtml()}
     </section>
     <section class="others" aria-label="Pay someone">
       <ul class="people">
@@ -515,8 +525,20 @@ function historyHtml() {
 
 const voidAll = (events) => () => { if (game) commit(...events.map((e) => ({ k: 'void', ref: e.id }))); };
 
+const MAX_REQUESTS = 3;
+/** True, with a message, if you already have as many open requests as allowed. */
+function tooManyRequests() {
+  // Asking everyone at once is one request, however many players there are.
+  const open = new Set(S().asks.filter((a) => a.to === game.me).map((a) => a.group ?? a.id));
+  for (const d of S().draws) if (d.p === game.me) open.add(d.id);
+  if (open.size < MAX_REQUESTS) return false;
+  toast(`You already have ${MAX_REQUESTS} requests waiting. Cancel one or wait for an answer.`);
+  return true;
+}
+
 async function passGo() {
   const amt = S().game.go;
+  if (!isOwner() && tooManyRequests()) return;
   const done = await commit({ k: isOwner() ? 'pay' : 'ask', from: BANK, to: game.me, amt, note: 'passing GO' });
   if (isOwner()) toast(`Collected ${money(amt)}`, { money: true, undo: voidAll(done) });
   else toast(`${ownerName()} needs to confirm your ${money(amt)}`);
@@ -550,6 +572,7 @@ function cardHtml(d) {
 
 async function drawChance() {
   if (S().draws.some((d) => d.p === game.me)) { toast('You’re already waiting for a Chance card'); return; }
+  if (!isOwner() && tooManyRequests()) return;
   const [d] = await commit({ k: 'draw', p: game.me, deck: 'chance' });
   if (isOwner()) confirmDraw(d.id);
 }
@@ -641,6 +664,7 @@ view.addEventListener('click', (ev) => {
   else if (d.act === 'chance') drawChance();
   else if (d.act === 'invite') openInvite();
   else if (d.act === 'menu') openMenu();
+  else if (d.act === 'notices') { game.allNotices = !game.allNotices; render(); }
   else if (d.act === 'all') { game.showAll = true; render(); }
 });
 
@@ -804,8 +828,10 @@ function openPay(id) {
     }
     const note = form.note.value.trim() || undefined;
     const { k, from, to } = mode;
+    if (k === 'ask' && tooManyRequests()) return;
+    const group = k === 'ask' && everyone ? newId() : undefined;
     const events = (everyone ? targets() : [null]).map((x) => ({
-      k, amt, note, from: from === EVERYONE ? x : from, to: to === EVERYONE ? x : to,
+      k, amt, note, group, from: from === EVERYONE ? x : from, to: to === EVERYONE ? x : to,
     }));
     closeSheet();
     const done = await commit(...events);
